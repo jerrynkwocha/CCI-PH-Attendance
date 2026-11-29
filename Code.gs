@@ -9,7 +9,8 @@ const SCHEMA = {
   Branches:  ['id','name','location'],
   Services:  ['id','name','day','time','branchId'],
   Attendance:['id','teenId','branchId','serviceId','date','checkIn','checkOut','checkoutNote','guardianCode','checkedInBy','checkedOutBy','codeCheck','status','opId','teenName','branchName','serviceName','adjusted'],
-  FollowUps: ['id','teenId','teenName','status','note','by','at','opId']
+  FollowUps: ['id','teenId','teenName','status','note','by','at','opId'],
+  Welcome: ['id','teenId','teenName','step','value','by','at','opId']
 };
 const TEEN_EDIT = ['fullName','gender','age','dob','phone','guardianName','guardianPhone','homeBranchId','medicalNotes','status','firstTimer'];
 const ADMIN_ONLY = ['medicalNotes']; // the team can see guardian phone numbers (vetted users); medical notes stay admin-only
@@ -51,7 +52,7 @@ function role_(p) {
 }
 
 const ROUTES = { // [handler, adminOnly]
-  state: [state_, false], addFollowUp: [addFollowUp_, false], checkIn: [checkIn_, false], checkOut: [checkOut_, false], checkOutAll: [checkOutAll_, false],
+  state: [state_, false], addFollowUp: [addFollowUp_, false], welcomeStep: [welcomeStep_, false], checkIn: [checkIn_, false], checkOut: [checkOut_, false], checkOutAll: [checkOutAll_, false],
   undoCheckIn: [undoCheckIn_, false], undoCheckOut: [undoCheckOut_, false], addTeen: [addTeen_, false],
   saveTeen: [saveTeen_, true], saveBranch: [p => saveSimple_('Branches', ['name','location'], 'b', p.item), true],
   saveService: [p => saveSimple_('Services', ['name','day','time','branchId'], 's', p.item), true],
@@ -82,7 +83,7 @@ function tbl_(name) {
   };
 }
 const strip_ = o => { const c = Object.assign({}, o); delete c._row; return c; };
-const pubTeen_ = (t, role) => { const o = strip_(t); if (role !== 'admin') ADMIN_ONLY.forEach(f => delete o[f]); return o; };
+const pubTeen_ = (t, role) => { const o = strip_(t); if (role !== 'admin') { o.hasMedical = String(t.medicalNotes || '').trim() ? 'yes' : ''; ADMIN_ONLY.forEach(f => delete o[f]); } return o; }; // the team sees only THAT a medical note exists
 const pubAtt_ = (a, role) => { const o = strip_(a); if (role !== 'admin') delete o.guardianCode; return o; };
 const nameOf_ = (tab, id, key) => (tbl_(tab).all().find(x => x.id === id) || {})[key] || '';
 const newId_ = prefix => prefix + '_' + Utilities.getUuid().replace(/-/g, '').slice(0, 10);
@@ -114,7 +115,8 @@ function state_(p, role) {
     attendance: tbl_('Attendance').all().filter(r => r.date === p.date && r.status !== 'void').map(strip_), // today's rows include the pickup code so ushers can confirm it
     branches: tbl_('Branches').all().map(strip_),
     services: tbl_('Services').all().map(strip_),
-    followups: followups_()
+    followups: followups_(),
+    welcome: welcome_()
   };
 }
 function attendanceRange_(p) {
@@ -293,5 +295,24 @@ function addFollowUp_(p) {
     const rec = { id: newId_('fu'), teenId: t.id, teenName: t.fullName, status: p.status, note: String(p.note || '').slice(0, 300), by: p.by || '', at: time_(p.at), opId: p.opId || '' };
     F.add(rec);
     return { followup: strip_(rec) };
+  });
+}
+
+/* ---------- New visitors: welcome checklist (append-only; the latest entry for a step wins) ---------- */
+const W_STEPS = ['msg', 'call', 'group', 'owner'];
+function welcome_() {
+  try { const cut = new Date(Date.now() - 90 * 864e5).toISOString(); return tbl_('Welcome').all().filter(r => r.at >= cut).map(strip_); } catch (e) { return []; }
+}
+function welcomeStep_(p) {
+  return withLock_(() => {
+    const W = tbl_('Welcome'), hit = p.opId && W.all().find(r => r.opId === p.opId);
+    if (hit) return { welcome: strip_(hit), replayed: true };
+    if (W_STEPS.indexOf(p.step) < 0) throw fail_('bad_step', 'Unknown step');
+    if (p.step !== 'owner' && p.value !== 'done' && p.value !== 'undo') throw fail_('bad_value', 'Unknown value');
+    const t = tbl_('Teenagers').all().find(x => x.id === p.teenId);
+    if (!t) throw fail_('no_teen', 'Teen not found');
+    const rec = { id: newId_('w'), teenId: t.id, teenName: t.fullName, step: p.step, value: String(p.value || '').slice(0, 40), by: p.by || '', at: time_(p.at), opId: p.opId || '' };
+    W.add(rec);
+    return { welcome: strip_(rec) };
   });
 }

@@ -1,16 +1,19 @@
-// followup.js — the "Follow up" tab: absentees and birthdays for the whole team,
-// with call / WhatsApp buttons, follow-up statuses and sharing.
-import { todayStr, ageOf } from './store.js';
+// followup.js — the "Follow up" tab, for the whole team:
+// new visitors (welcome checklist), absentees, birthdays, Saturday reminders and a log of follow-up notes,
+// with call / WhatsApp icons, follow-up statuses and sharing.
+import { todayStr, ageOf, svcAt } from './store.js';
 
 const STATUS = { called: 'Called, spoke to them', willcome: "Said they'll come", noanswer: 'No answer', away: 'Away / travelling', moved: 'Moved away / left' };
 const SNOOZE = { called: 7, willcome: 7, away: 14 }; // days a teen is hidden from "Needs follow-up" (moved = hidden for good)
+const WSTEPS = [['msg', 'Welcome message sent'], ['call', 'Called (within 48 hours)'], ['group', 'Added to the group chat']];
 const WINDOW = 120;                                  // days of attendance history used
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeSheet }) {
   const $ = s => document.querySelector(s);
-  const f = { campus: null, min: 3, show: 'need' };           // campus null = this phone's campus, chosen on first use
-  const ex = { abs: null, bd: null, grp: {} };                // expanded? null = automatic (open when 10 or fewer)
-  const last = { abs: true, bd: true, grp: {} };
+  const f = { campus: null, min: 3, show: 'need', rsvc: '' };               // campus null = this phone's campus, chosen on first use
+  const ex = { abs: null, bd: null, nv: null, rem: null, log: false, grp: {} }; // expanded? null = automatic (open when 10 or fewer)
+  const last = { abs: true, bd: true, nv: true, rem: true, log: false, grp: {} };
   let built = false, rows = null, at = 0, loading = false;
   try { const c = JSON.parse(localStorage.getItem('att.fu') || 'null'); if (c && c.rows) { rows = c.rows; at = c.at; } } catch {}
 
@@ -29,6 +32,12 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
   function initCampus() {
     if (f.campus === null && getV().branches.length) f.campus = getV().branches.some(b => b.id === getCtx().branchId) ? getCtx().branchId : 'all';
   }
+  const ICO_CALL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+  const ICO_WA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>';
+  // one line: who it is · the number · call and WhatsApp icons. A guardian's name sits underneath, so it is clear who the number belongs to.
+  const contact = (label, name, p, msg) => `<div class="ctb"><div class="ct"><span class="ctl">${label}</span>${p
+    ? `<span class="ph">${esc(p)}</span><a class="ico" href="${tel(p)}" aria-label="Call ${label}" title="Call">${ICO_CALL}</a><a class="ico wa" href="${esc(waUrl(p, msg))}" target="_blank" rel="noopener" aria-label="WhatsApp ${label}" title="WhatsApp">${ICO_WA}</a>`
+    : '<span class="ph muted" style="font-weight:500">no number</span>'}</div>${name ? `<div class="ctn">${esc(name)}</div>` : ''}</div>`;
 
   /* ---------- who is absent ---------- */
   // Sessions = the dates a teen's usual service was held (before today). Missed = sessions after the last day they were seen at ANY campus or service.
@@ -58,6 +67,36 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
   }
   const visibleAbs = () => absList().filter(a => inCampus(a.t) && (f.show === 'all' || !(a.fu && a.fu.hidden)));
 
+  // used at check-in: a streak ("8 services in a row") or a welcome back after 3+ missed services
+  function info(id) {
+    if (!rows) return null;
+    const t0 = todayStr(), mine = rows.filter(r => r.teenId === id);
+    if (!mine.length) return { streak: 1, missed: 0, last: '' };
+    const cnt = new Map(); mine.forEach(r => cnt.set(r.serviceId, (cnt.get(r.serviceId) || 0) + 1));
+    const svc = [...cnt].sort((a, b) => b[1] - a[1])[0][0], seen = new Set(mine.map(r => r.date));
+    const sess = [...new Set(rows.filter(r => r.serviceId === svc && r.date < t0).map(r => r.date))].sort().reverse();
+    const lastSeen = [...seen].filter(d => d < t0).sort().pop() || '';
+    let streak = 1; for (const d of sess) { if (seen.has(d)) streak++; else break; }
+    return { streak, missed: sess.filter(d => d > lastSeen).length, last: lastSeen };
+  }
+
+  /* ---------- new visitors and their welcome checklist ---------- */
+  function welcomeOf(id) {
+    const out = { msg: null, call: null, group: null, owner: '' };
+    (getV().welcome || []).filter(x => x.teenId === id).sort((a, b) => String(a.at).localeCompare(String(b.at))).forEach(x => {
+      if (x.step === 'owner') out.owner = x.value || ''; else out[x.step] = x.value === 'done' ? { by: x.by, at: x.at } : null;
+    });
+    return out;
+  }
+  function newVisitors() { // first-timers added in the last 3 weeks whose checklist is not finished
+    const cut = todayStr(new Date(Date.now() - 21 * 864e5));
+    return getV().teens.filter(t => t.status !== 'archived' && t.firstTimer === 'yes' && String(t.dateAdded) >= cut && inCampus(t)).map(t => {
+      const w = welcomeOf(t.id), done = ['msg', 'call', 'group'].filter(k => w[k]).length;
+      return { t, w, done, overdue: !w.call && (Date.now() - Date.parse(t.dateAdded + 'T00:00:00')) / 864e5 >= 2 };
+    }).filter(x => x.done < 3).sort((a, b) => b.overdue - a.overdue || String(b.t.dateAdded).localeCompare(String(a.t.dateAdded)));
+  }
+
+  /* ---------- birthdays ---------- */
   function birthdays() { // Monday to Sunday of this week
     const now = new Date(), mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
     const days = Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i)), out = [];
@@ -75,12 +114,36 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     return gs.filter(g => g.items.length);
   }
 
+  /* ---------- reminders: "see you tomorrow" for the teens who usually come ---------- */
+  function remInfo() {
+    const V = getV(), campus = camp() === 'all' || camp() === '__none' ? getCtx().branchId : camp();
+    const svcs = V.services.filter(s => svcAt(s, campus)); if (!svcs.length || !campus) return null;
+    const svc = svcs.find(s => s.id === f.rsvc) || svcs.find(s => s.id === getCtx().serviceId) || svcs[0];
+    const t0 = todayStr(), from = todayStr(new Date(Date.now() - 28 * 864e5));
+    const ids = new Set((rows || []).filter(r => r.branchId === campus && r.serviceId === svc.id && r.date >= from && r.date < t0).map(r => r.teenId));
+    const teens = V.teens.filter(t => ids.has(t.id) && t.status !== 'archived').sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const di = DAYS.indexOf(String(svc.day || '').toLowerCase()), td = new Date().getDay();
+    return { campus, svcs, svc, teens, when: di < 0 ? 'soon' : di === td ? 'today' : (td + 1) % 7 === di ? 'tomorrow' : 'this ' + svc.day };
+  }
+  const remMsg = (r, t, toG) => toG
+    ? `Hello! A reminder that ${t.fullName} is expected at Celebteens ${r.when} (${r.svc.name}, ${r.svc.time}). We look forward to seeing them. God bless you.`
+    : `Hi ${t.fullName}! 😊 See you ${r.when} at Celebteens (${r.svc.name}, ${r.svc.time}). We can't wait to see you!`;
+  const remKey = r => `${todayStr()}|${r.campus}|${r.svc.id}`;
+  const sentSet = r => { try { return new Set((JSON.parse(localStorage.getItem('att.rem') || '{}'))[remKey(r)] || []); } catch { return new Set(); } };
+  function markSent(r, id) { // remembered on this phone for the day, so the team can see who has been messaged
+    try {
+      const all = JSON.parse(localStorage.getItem('att.rem') || '{}'), k = remKey(r), s = new Set(all[k] || []); s.add(id); all[k] = [...s];
+      const keep = {}; Object.keys(all).slice(-6).forEach(x => { keep[x] = all[x]; }); localStorage.setItem('att.rem', JSON.stringify(keep));
+    } catch {}
+  }
+
   /* ---------- sharing (names, dates and contacts: only vetted people use the app) ---------- */
   const absLine = a => `• ${a.t.fullName}: missed ${a.missed}, last seen ${sShort(a.last)}\n   Teen ${a.t.phone || '–'}${a.t.guardianName || a.t.guardianPhone ? ' | Guardian ' + [a.t.guardianName, a.t.guardianPhone].filter(Boolean).join(' ') : ''}`;
   async function shareText(text) {
     if (text.length < 3000) return window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
     try { if (navigator.share) return await navigator.share({ text }); await navigator.clipboard.writeText(text); toast('Copied. Paste it into WhatsApp.'); } catch {}
   }
+  async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Could not copy. Select and copy it by hand.', 'err'); } }
   function share(kind, id) {
     const gs = kind === 'a' ? groupsOf(visibleAbs()) : groupsOf(birthdays().filter(x => inCampus(x.t))), g = gs.find(x => x.id === id); if (!g) return;
     shareText(kind === 'a'
@@ -98,13 +161,18 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     $('#fu-m').onchange = e => { f.min = +e.target.value; render(); badge(); };
     $('#fu-s').onchange = e => { f.show = e.target.value; render(); badge(); };
     $('#fu-body').onclick = onClick;
+    $('#fu-body').onchange = e => { if (e.target.dataset.rs !== undefined) { f.rsvc = e.target.value; render(); } };
     built = true;
   }
   function onClick(e) {
+    const link = e.target.closest('a[data-rem]');
+    if (link) { const r = remInfo(); if (r) { markSent(r, link.dataset.rem); setTimeout(render, 80); } return; } // the link itself still opens WhatsApp
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.sec) { ex[d.sec] = !last[d.sec]; return render(); }
     if (d.grp) { ex.grp[d.grp] = !last.grp[d.grp]; return render(); }
     if (d.do === 'viewall') return viewAll();
+    if (d.do === 'remcopy') { const r = remInfo(); return r && copy(`Hi! 😊 See you ${r.when} at Celebteens (${r.svc.name}, ${r.svc.time}). We can't wait to see you!`, 'Message copied'); }
+    if (d.do === 'remnums') { const r = remInfo(); return r && copy(r.teens.map(t => t.guardianPhone || t.phone).filter(Boolean).join('\n'), 'Numbers copied'); }
     if (d.do && d.do.startsWith('share:')) { const [, k, ...id] = d.do.split(':'); return share(k, id.join(':')); }
     if (d.t) return detail(d.t, d.k);
   }
@@ -116,11 +184,21 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     fill('#fu-c', '<option value="all">All campuses</option>' + V.branches.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('') + (noCamp ? '<option value="__none">No home campus</option>' : ''), camp());
     $('#fu-m').value = String(f.min); $('#fu-s').value = f.show;
     if (!rows) return setBody('<p class="muted">Loading…</p>');
-    const abs = visibleAbs(), bd = birthdays().filter(x => inCampus(x.t));
+    const abs = visibleAbs(), bd = birthdays().filter(x => inCampus(x.t)), nv = newVisitors(), rem = remInfo();
+    const tm = new Map(V.teens.map(t => [t.id, t]));
+    const logRows = (V.followups || []).filter(x => tm.get(x.teenId) && inCampus(tm.get(x.teenId))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
     const chev = o => `<em class="chev ${o ? 'up' : ''}"></em>`;
     let h = '';
-    const aOpen = last.abs = ex.abs === null ? abs.length <= 10 : ex.abs;
-    h += `<button class="acc" data-sec="abs"><span>Absentees <small class="muted">${abs.length}</small></span>${chev(aOpen)}</button>`;
+    const acc = (sec, title, n, o, extra = '') => `<button class="acc"${h ? ' style="margin-top:12px"' : ''} data-sec="${sec}"><span>${title} <small class="muted">${n}${extra}</small></span>${chev(o)}</button>`;
+
+    if (nv.length) { // 1. first visits: time-critical
+      const o = last.nv = ex.nv === null ? nv.length <= 10 : ex.nv;
+      h += acc('nv', 'New visitors', nv.length, o);
+      if (o) h += nv.map(x => `<button class="arow v" data-t="${esc(x.t.id)}" data-k="w"><span class="an"><b>${esc(x.t.fullName)}</b><small class="muted">${esc(bName(x.t.homeBranchId))} · added ${esc(sShort(x.t.dateAdded))}${x.w.owner ? ' · ' + esc(x.w.owner) : ''}</small></span><span class="am">${x.done}/3${x.overdue ? ' ⏰' : ''}</span></button>`).join('');
+    }
+
+    const aOpen = last.abs = ex.abs === null ? abs.length <= 10 : ex.abs; // 2. absentees
+    h += acc('abs', 'Absentees', abs.length, aOpen);
     if (aOpen) {
       h += abs.length ? '<div class="fubar"><button class="chip" data-do="viewall">View all details</button></div>' : '<p class="muted">Nobody to follow up. 🎉</p>';
       groupsOf(abs).forEach(g => {
@@ -130,8 +208,9 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
           `<button class="arow" data-t="${esc(a.t.id)}" data-k="a"><span class="an"><b>${esc(a.t.fullName)}</b>${a.fu ? `<small class="stch">${esc(STATUS[a.fu.status] || a.fu.status)} · ${esc(dShort(new Date(a.fu.at)))}</small>` : ''}</span><span class="am">${a.missed}</span><span class="al">${esc(sShort(a.last))}</span></button>`).join('');
       });
     }
-    const bOpen = last.bd = ex.bd === null ? bd.length <= 10 : ex.bd;
-    h += `<button class="acc" style="margin-top:12px" data-sec="bd"><span>Birthdays this week <small class="muted">${bd.length}</small></span>${chev(bOpen)}</button>`;
+
+    const bOpen = last.bd = ex.bd === null ? bd.length <= 10 : ex.bd; // 3. birthdays
+    h += acc('bd', 'Birthdays this week', bd.length, bOpen);
     if (bOpen) {
       if (!bd.length) h += '<p class="muted">No birthdays this week.</p>';
       groupsOf(bd).forEach(g => {
@@ -140,11 +219,26 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
         if (gOpen) h += g.items.map(x => `<button class="arow b" data-t="${esc(x.t.id)}" data-k="b"><span class="an"><b>${esc(x.t.fullName)}</b><small class="muted">turns ${x.age}</small></span><span class="al">${x.d.toDateString() === new Date().toDateString() ? '🎂 Today' : esc(dShort(x.d))}</span></button>`).join('');
       });
     }
+
+    if (rem && rem.teens.length) { // 4. reminders
+      const sent = sentSet(rem), o = last.rem = ex.rem === null ? rem.teens.length <= 10 : ex.rem;
+      h += acc('rem', `Remind for ${esc(rem.svc.day || '')} ${esc(rem.svc.time || '')}`, rem.teens.length, o, sent.size ? ` · ${sent.size} sent` : '');
+      if (o) h += `<div class="fubar"><select data-rs>${rem.svcs.map(s => `<option value="${esc(s.id)}"${s.id === rem.svc.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+        <div class="two"><button class="chip" data-do="remcopy">Copy message</button><button class="chip" data-do="remnums">Copy numbers</button></div></div>` +
+        rem.teens.map(t => { const toG = !!t.guardianPhone, p = t.guardianPhone || t.phone;
+          return `<div class="arow rm"><span class="an"><b>${esc(t.fullName)}</b><small class="muted">${toG ? 'to guardian' + (t.guardianName ? ' · ' + esc(t.guardianName) : '') : 'to teen'}</small></span>${p ? `<a class="ico wa" data-rem="${esc(t.id)}" href="${esc(waUrl(p, remMsg(rem, t, toG)))}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(t.fullName)}" title="WhatsApp">${ICO_WA}</a>` : '<span class="muted">no number</span>'}<span class="sent">${sent.has(t.id) ? '✓ sent' : ''}</span></div>`; }).join('');
+    }
+
+    if (logRows.length) { // 5. every follow-up note, newest first (collapsed until opened)
+      const o = last.log = ex.log;
+      h += acc('log', 'Follow-up log', logRows.length, o);
+      if (o) h += logRows.map(x => `<button class="arow lg" data-t="${esc(x.teenId)}" data-k="l"><span class="an"><b>${esc(tm.get(x.teenId).fullName)}</b><small class="stch">${esc(STATUS[x.status] || x.status)} · ${esc(x.by || 'someone')} · ${esc(dShort(new Date(x.at)))}</small>${x.note ? `<small class="muted">${esc(x.note)}</small>` : ''}</span></button>`).join('');
+    }
     setBody(h);
   }
-  function badge() { // number on the tab: teens who still need a follow-up on this phone's campus
+  function badge() { // number on the tab: teens who still need a follow-up on this phone's campus (absentees + unfinished new visitors)
     initCampus(); const el = document.getElementById('fu-badge'); if (!el) return;
-    const n = rows ? absList().filter(a => inCampus(a.t) && !(a.fu && a.fu.hidden)).length : 0;
+    const n = rows ? absList().filter(a => inCampus(a.t) && !(a.fu && a.fu.hidden)).length + newVisitors().length : 0;
     el.textContent = n > 99 ? '99+' : String(n); el.hidden = !n;
   }
   async function load(force) {
@@ -160,9 +254,10 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
   }
 
   /* ---------- everyone at a glance (full details, search, share) ---------- */
-  const links = (p, msg) => p ? `<span class="ph">${esc(p)}</span><a class="mini" href="${tel(p)}">Call</a><a class="mini" href="${esc(waUrl(p, msg))}" target="_blank" rel="noopener">WhatsApp</a>` : '<span class="muted">no number</span>';
   const missMsg = t => `Hi ${t.fullName}, we missed you at Celebteens recently. We hope you're doing well and would love to see you this Sunday!`;
   const guardMsg = t => `Hello, this is Celebteens. We have missed ${t.fullName} at our recent services. We hope all is well and would love to see them again.`;
+  const welMsg = t => `Hi ${t.fullName}, welcome to Celebteens! 🎉 We're so glad you joined us and look forward to seeing you again this Sunday!`;
+  const welGuard = t => `Hello, this is Celebteens. Thank you for letting ${t.fullName} join us. We're so glad to have them and look forward to seeing them again!`;
   function viewAll() {
     let vq = '', vc = 'all';
     const V = getV();
@@ -176,8 +271,7 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
       const l = list(); $('#va-n').textContent = `${l.length} teen${l.length === 1 ? '' : 's'}, longest absence first`;
       $('#va-list').innerHTML = l.map(a => `<div class="vcard" data-t="${esc(a.t.id)}"><div class="vh"><b>${esc(a.t.fullName)}</b><small class="muted">${esc(bName(a.t.homeBranchId))}</small></div>
         <div class="vs">Missed ${a.missed} · Last seen ${esc(sShort(a.last))}${a.fu ? ` · <em class="tag">${esc(STATUS[a.fu.status] || a.fu.status)}</em>` : ''}</div>
-        <div class="vl"><span class="muted">Teen</span>${links(a.t.phone, missMsg(a.t))}</div>
-        <div class="vl"><span class="muted">${esc(a.t.guardianName || 'Guardian')}</span>${links(a.t.guardianPhone, guardMsg(a.t))}</div></div>`).join('') || '<p class="muted">No match.</p>';
+        ${contact('Teen', '', a.t.phone, missMsg(a.t))}${contact('Guardian', a.t.guardianName, a.t.guardianPhone, guardMsg(a.t))}</div>`).join('') || '<p class="muted">No match.</p>';
     };
     draw();
     $('#va-x').onclick = closeSheet;
@@ -187,22 +281,26 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     $('#va-list').onclick = e => { if (e.target.closest('a')) return; const c = e.target.closest('.vcard'); if (c) detail(c.dataset.t, 'a', viewAll); };
   }
 
-  /* ---------- one teen: contacts, status, history ---------- */
+  /* ---------- one teen: contacts, status or checklist, history ---------- */
   function detail(id, kind, back) {
     const V = getV(), t = V.teens.find(x => x.id === id); if (!t) return;
-    const a = kind === 'a' ? absList().find(x => x.t.id === id) : null, b = kind === 'b' ? birthdays().find(x => x.t.id === id) : null;
+    const a = kind === 'a' ? absList().find(x => x.t.id === id) : null, b = kind === 'b' ? birthdays().find(x => x.t.id === id) : null, isW = kind === 'w';
+    const w = isW ? welcomeOf(id) : null;
     const age = ageOf(t), stat = (k, v) => v ? `<div class="stat"><span class="muted">${k}</span><b>${esc(v)}</b></div>` : '';
-    const hist = (V.followups || []).filter(x => x.teenId === id).sort((p, q) => String(q.at).localeCompare(String(p.at))).slice(0, 4);
+    const hist = (V.followups || []).filter(x => x.teenId === id).sort((p, q) => String(q.at).localeCompare(String(p.at))).slice(0, kind === 'l' ? 15 : 4);
     const bdMsg = `Happy birthday ${t.fullName}! 🎂 Everyone at Celebteens is celebrating you today. Have a blessed year ahead!`;
+    const bdGuard = `Hello, today is ${t.fullName}'s birthday! 🎂 Everyone at Celebteens is celebrating them. God bless you for raising them well.`;
+    const mTeen = b ? bdMsg : isW ? welMsg(t) : missMsg(t), mGuard = b ? bdGuard : isW ? welGuard(t) : guardMsg(t);
     let pick = '';
     sheet(`<div class="left"><div class="hd"><h2>${esc(t.fullName)}</h2><button class="x" id="d-x" aria-label="Close">✕</button></div>
       <p class="muted" style="margin:0 0 6px">${esc([isNaN(age) ? '' : age + ' yrs', t.gender, bName(t.homeBranchId)].filter(Boolean).join(' · '))}</p>
-      ${a ? stat('Services missed', a.missed) + stat('Last seen', sShort(a.last)) : ''}${b ? stat('Birthday', dShort(b.d)) + stat('Turns', b.age) : ''}
-      <div class="vl big"><span class="muted">Teen</span>${links(t.phone, b ? bdMsg : missMsg(t))}</div>
-      <div class="vl big"><span class="muted">${esc(t.guardianName || 'Guardian')}</span>${links(t.guardianPhone, b ? bdMsg : guardMsg(t))}</div>
+      ${a ? stat('Services missed', a.missed) + stat('Last seen', sShort(a.last)) : ''}${b ? stat('Birthday', dShort(b.d)) + stat('Turns', b.age) : ''}${isW ? stat('First visit', sShort(t.dateAdded)) : ''}
+      ${contact('Teen', '', t.phone, mTeen)}${contact('Guardian', t.guardianName, t.guardianPhone, mGuard)}
+      ${isW ? `<h3>Welcome checklist</h3>${WSTEPS.map(([k, label]) => `<button class="step" data-step="${k}"><span class="ck ${w[k] ? 'on' : ''}"></span><span>${label}${w[k] ? `<small class="muted">${esc(w[k].by || '')} · ${esc(dShort(new Date(w[k].at)))}</small>` : ''}</span></button>`).join('')}
+        <input id="w-owner" placeholder="Who is looking after them? (owner)" value="${esc(w.owner)}"><button class="btn" id="w-save">Save owner</button>` : ''}
       ${a ? `<h3>What happened?</h3><div class="stgrid">${Object.entries(STATUS).map(([k, v]) => `<button class="st" data-s="${k}">${esc(v)}</button>`).join('')}</div>
         <input id="d-note" placeholder="Note (optional)" style="margin-top:10px"><button class="btn primary" id="d-save">Save follow-up</button>` : ''}
-      ${hist.length ? `<h3>History</h3>${hist.map(x => `<div class="stat"><span>${esc(STATUS[x.status] || x.status)}${x.note ? ' · ' + esc(x.note) : ''}</span><span class="muted">${esc(dShort(new Date(x.at)))}${x.by ? ' · ' + esc(x.by) : ''}</span></div>`).join('')}` : ''}
+      ${hist.length ? `<h3>Follow-up history</h3>${hist.map(x => `<div class="stat"><span>${esc(STATUS[x.status] || x.status)}${x.note ? ' · ' + esc(x.note) : ''}</span><span class="muted">${esc(dShort(new Date(x.at)))}${x.by ? ' · ' + esc(x.by) : ''}</span></div>`).join('')}` : ''}
       ${back ? '<button class="btn ghost" id="d-back">Back</button>' : ''}</div>`);
     $('#d-x').onclick = closeSheet;
     if (back) $('#d-back').onclick = back;
@@ -213,11 +311,15 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
       store.addFollowUp({ teenId: id, status: pick, note: $('#d-note').value.trim() });
       closeSheet(); toast('Follow-up saved');
     };
+    document.querySelectorAll('.step').forEach(s => s.onclick = () => { // tick or untick a step, then redraw this window
+      const k = s.dataset.step; store.addWelcome({ teenId: id, step: k, value: welcomeOf(id)[k] ? 'undo' : 'done' }); detail(id, kind, back);
+    });
+    const ws = $('#w-save'); if (ws) ws.onclick = () => { store.addWelcome({ teenId: id, step: 'owner', value: $('#w-owner').value.trim() }); toast('Owner saved'); };
   }
 
   return {
     show() { if (!built) build(); render(); load(); badge(); },
     onData() { badge(); if (built && !$('#fu').hidden) render(); },
-    load,
+    load, info,
   };
 }

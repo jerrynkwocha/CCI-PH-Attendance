@@ -148,6 +148,19 @@ nav button{font-size:12px;position:relative}
 .mini{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:#fff;color:var(--pri);font-weight:700;text-decoration:none;font-size:14px}
 .stgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .st{min-height:48px;border:1.5px solid var(--line);background:#fff;border-radius:14px;font:inherit;font-weight:600;font-size:14px;padding:6px}.st.on{background:var(--pri);border-color:var(--pri);color:#fff}
+.ctb{padding:6px 0;border-bottom:1px solid var(--line)}.vcard .ctb{border:0;padding:2px 0}
+.ct{display:flex;align-items:center;gap:8px}.ctl{min-width:70px;font-size:13px;font-weight:600;color:var(--mut)}
+.ct .ph{flex:1;min-width:0;font-weight:700;font-size:15px;margin:0}.ctn{margin:0 0 2px 78px;font-size:13px;color:var(--mut)}
+.ico{display:inline-grid;place-items:center;flex:none;width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--pri);text-decoration:none}
+.ico.wa{color:#1da851;border-color:#c2e9d0;background:#f1fbf5}
+.ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.med{font-style:normal;color:#b45309;font-weight:600}
+.alertbox{background:#fff4e5;border:1px solid #f59e0b;color:#92400e;border-radius:14px;padding:10px 12px;margin:8px 0;text-align:left;font-weight:600;font-size:14px}
+.celebox{background:#ecfdf3;border:1px solid #86efac;color:#166534;border-radius:14px;padding:10px 12px;margin:8px 0;text-align:left;font-weight:600;font-size:14px}
+.arow.v{grid-template-columns:1fr 74px}.arow.lg{grid-template-columns:1fr}.arow.lg small{display:block;font-size:12px}
+.arow.rm{grid-template-columns:1fr 46px 62px}.sent{font-size:12px;color:var(--ok);font-weight:700;text-align:right}
+.step{width:100%;display:flex;align-items:center;gap:12px;text-align:left;min-height:56px;border:1px solid var(--line);background:#fff;border-radius:14px;padding:8px 12px;margin-bottom:6px;font:inherit;font-weight:600;color:var(--ink)}
+.step small{display:block;font-weight:500;font-size:12px}
 </style></head><body>
 
 <div id="login" class="login" hidden>
@@ -337,13 +350,14 @@ function render() {
     if (t.guardianName) return 'guardian ' + t.guardianName;
     return t.phone ? 'phone …' + String(t.phone).replace(/\D/g, '').slice(-4) : '';
   };
-  const tg = a => { const x = tagOf(tm.get(a.teenId) || { fullName: '' }); return x ? ` · <em class="tag">${esc(x)}</em>` : ''; };
+  const med = t => (t.medicalNotes || t.hasMedical) ? ` · <em class="med">⚠ ${V.role === 'admin' && t.medicalNotes ? esc(String(t.medicalNotes).slice(0, 26)) : 'Medical note'}</em>` : '';
+  const tg = a => { const t = tm.get(a.teenId) || { fullName: '' }, x = tagOf(t); return (x ? ` · <em class="tag">${esc(x)}</em>` : '') + med(t); };
   const bar = (cancel, go, label, k) => `<div class="bar sticky"><button class="btn" data-do="${cancel}">Cancel</button><button class="btn primary" data-do="${go}" ${k ? '' : 'disabled'}>${label} (${k})</button></div>`;
   const selrow = (k, all) => `<div class="selrow"><span class="muted">${k} selected</span><button class="chip" data-do="${all}">Select all</button></div>`;
   if (mode === 'in') {
     const selOn = sel.in !== null, k = selOn ? sel.in.size : 0;
     const row = t => {
-      const a = byTeen.get(t.id), sub = esc([ageOf(t) || '', t.gender, campus(t.homeBranchId)].filter(Boolean).join(' · ')) + (tagOf(t) ? ` · <em class="tag">${esc(tagOf(t))}</em>` : '');
+      const a = byTeen.get(t.id), sub = esc([ageOf(t) || '', t.gender, campus(t.homeBranchId)].filter(Boolean).join(' · ')) + (tagOf(t) ? ` · <em class="tag">${esc(tagOf(t))}</em>` : '') + med(t);
       const lab = a ? (a.branchId !== ctx.branchId ? 'At ' + (campus(a.branchId) || 'other branch') : a.checkOut ? 'Out' : '✓ In')
         : selOn ? `<span class="ck ${sel.in.has(t.id) ? 'on' : ''}"></span>` : 'Check in';
       return `<button class="row ${a ? 'done' : ''}" data-t="${esc(t.id)}" ${a ? 'disabled' : ''}><span><b>${esc(t.fullName)}</b><small>${sub}</small></span><i>${lab}</i></button>`;
@@ -408,7 +422,7 @@ $('#list').onclick = e => {
   if (dd.t) {
     if (sel.in) { sel.in.has(dd.t) ? sel.in.delete(dd.t) : sel.in.add(dd.t); return render(); }
     const t = V.teens.find(x => x.id === dd.t); if (!t) return;
-    checkInTeen(t.fullName, t.id.startsWith('tmp_') ? { teenRefOpId: t.id.slice(4) } : { teenId: t.id }, t.guardianPhone);
+    checkInTeen(t.fullName, t.id.startsWith('tmp_') ? { teenRefOpId: t.id.slice(4) } : { teenId: t.id }, t.guardianPhone, t);
   } else {
     if (sel.out) { const a = V.attendance.find(r => r.id === dd.a); if (a) { const k = a.opId || a.id; sel.out.has(k) ? sel.out.delete(k) : sel.out.add(k); } return render(); }
     openOut(dd.a);
@@ -471,12 +485,27 @@ const setMode = m => { mode = m; sel.in = sel.out = null; $('#t-in').classList.t
 $('#t-in').onclick = () => setMode('in'); $('#t-out').onclick = () => setMode('out');
 
 /* ---------- check in + guardian code ---------- */
-function checkInTeen(name, ref, phone) {
+// shown on the check-in / check-out windows: a medical alert, and a welcome-back or streak message
+function medBox(t) {
+  if (!t || !(t.medicalNotes || t.hasMedical)) return '';
+  return `<div class="alertbox">⚠ ${V.role === 'admin' && t.medicalNotes ? esc(t.medicalNotes) : 'Medical note on file. Ask a leader before giving food or drink.'}</div>`;
+}
+function checkInNotes(teen) {
+  if (!teen) return '';
+  let h = medBox(teen);
+  if (teen.id && viewDate === today) {
+    const i = followup.info(teen.id);
+    if (i && i.missed >= 3 && i.last) h += `<div class="celebox">🎉 Welcome back! Last seen ${esc(shortDate(i.last))}.</div>`;
+    else if (i && i.streak >= 8 && i.streak % 4 === 0) h += `<div class="celebox">🔥 ${i.streak} services in a row! Celebrate them.</div>`;
+  } else if (!teen.id && teen.firstTimer === 'yes') h += '<div class="celebox">🎉 First visit! Give them a warm welcome.</div>';
+  return h;
+}
+function checkInTeen(name, ref, phone, teen) {
   const w = whenFor('in'), r = store.checkIn({ branchId: ctx.branchId, serviceId: ctx.serviceId, date: viewDate, ...ref, at: w.at, adjusted: w.adjusted });
   const svc = V.services.find(s => s.id === ctx.serviceId)?.name || 'service';
   const msg = `${name} is checked in at ${svc}. Pickup code: ${r.guardianCode}`;
   const d = (() => { const raw = String(phone || '').trim(); let x = raw.replace(/\D/g, ''); if (!x) return ''; if (raw.startsWith('+') && !x.startsWith('234')) return x; if (x.startsWith('234')) x = x.slice(3); return '234' + x.replace(/^0/, ''); })();
-  sheet(`<div class="tick">✓</div><h2>${esc(name)}</h2><p class="muted">Checked in at ${hm(w.at || new Date().toISOString())} · give this code to the guardian</p>
+  sheet(`<div class="tick">✓</div><h2>${esc(name)}</h2><p class="muted">Checked in at ${hm(w.at || new Date().toISOString())} · give this code to the guardian</p>${checkInNotes(teen)}
     <div class="code">${r.guardianCode}</div>
     <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${d}?text=${encodeURIComponent(msg)}">Share via WhatsApp</a>
     <a class="btn" href="sms:${d ? '+' + d : ''}?&body=${encodeURIComponent(msg)}">Share via SMS</a>
@@ -489,7 +518,7 @@ function checkInTeen(name, ref, phone) {
 function openOut(aid) {
   const a = V.attendance.find(r => r.id === aid); if (!a) return;
   const name = V.teens.find(t => t.id === a.teenId)?.fullName || 'Unknown';
-  sheet(`<h2>${esc(name)}</h2><p class="muted">In since ${hm(a.checkIn)}</p>
+  sheet(`<h2>${esc(name)}</h2><p class="muted">In since ${hm(a.checkIn)}</p>${medBox(V.teens.find(t => t.id === a.teenId))}
     ${a.guardianCode ? '<button class="btn" id="showcode">Show pickup code</button>' : ''}
     <input id="code" class="codein" inputmode="numeric" maxlength="4" placeholder="Code (optional)" autocomplete="off">
     <input id="note" placeholder="Note (optional)">
@@ -537,7 +566,7 @@ $('#add').onclick = () => {
     if (!fullName || !g || !phone || (!age && !dob) || !ft) return toast('Name, gender, teen phone, age or birthday, and first-time answer are required', 'err');
     const a = store.addTeen({ fullName, gender: g, age, dob, phone, guardianPhone, guardianName: v('#n-gn'), medicalNotes: v('#n-med'), homeBranchId: $('#n-hb').value, firstTimer: ft });
     $('#q').value = q = '';
-    checkInTeen(fullName, { teenRefOpId: a.opId }, guardianPhone || phone);
+    checkInTeen(fullName, { teenRefOpId: a.opId }, guardianPhone || phone, { medicalNotes: v('#n-med'), firstTimer: ft });
   };
 };
 
