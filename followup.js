@@ -12,9 +12,9 @@ const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 
 export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeSheet }) {
   const $ = s => document.querySelector(s);
   const f = { campus: null, min: 3, show: 'need', rsvc: '' };               // campus null = this phone's campus, chosen on first use
-  const ex = { abs: null, bd: null, nv: null, rem: null, log: false, grp: {} }; // expanded? null = automatic (open when 10 or fewer)
-  const last = { abs: true, bd: true, nv: true, rem: true, log: false, grp: {} };
-  let built = false, rows = null, at = 0, loading = false;
+  const ex = { log: false, sent: false, grp: {} };                         // expanded? campus groups with more than 10 people start collapsed
+  const last = { log: false, sent: false, grp: {} };
+  let built = false, rows = null, at = 0, loading = false, tab = '', showF = false;
   try { const c = JSON.parse(localStorage.getItem('att.fu') || 'null'); if (c && c.rows) { rows = c.rows; at = c.at; } } catch {}
 
   /* ---------- small helpers ---------- */
@@ -151,17 +151,31 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
       : `🎂 Birthdays this week · ${g.name}\n` + g.items.map(x => `${dShort(x.d)}: ${x.t.fullName} (turns ${x.age})${x.t.phone ? ' · ' + x.t.phone : ''}`).join('\n'));
   }
 
-  /* ---------- the tab ---------- */
-  const setBody = h => { const el = $('#fu-body'); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } };
+/* ---------- the tab: four sub-tabs, one list at a time ---------- */
+  // opens on the sub-tab you used last today; on a new day: Saturday = Remind, Sunday/Monday = New, other days = Absent
+  const pickTab = () => {
+    try { const s = JSON.parse(localStorage.getItem('att.fu.tab') || 'null'); if (s && s.day === todayStr() && ['nv', 'abs', 'bd', 'rem'].includes(s.tab)) return s.tab; } catch {}
+    const d = new Date().getDay(); return d === 6 ? 'rem' : d <= 1 ? 'nv' : 'abs';
+  };
+  const setHtml = (id, h) => { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } };
+  const setBody = h => setHtml('#fu-body', h);
+  function setTab(k) { tab = k; try { localStorage.setItem('att.fu.tab', JSON.stringify({ tab: k, day: todayStr() })); } catch {} render(); }
+  function remNext() { // opens the next unsent WhatsApp chat in one tap
+    const r = remInfo(); if (!r) return;
+    const sent = sentSet(r), t = r.teens.find(x => !sent.has(x.id) && (x.guardianPhone || x.phone));
+    if (!t) return toast('Everyone with a number has been messaged.');
+    markSent(r, t.id); window.open(waUrl(t.guardianPhone || t.phone, remMsg(r, t, !!t.guardianPhone)), '_blank'); render();
+  }
   function build() {
-    $('#fu').innerHTML = `<select id="fu-c"></select>
-      <div class="two"><select id="fu-m"><option value="3">Missed 3 or more</option><option value="4">Missed 4 or more</option><option value="5">Missed 5 or more</option></select>
-      <select id="fu-s"><option value="need">Needs follow-up</option><option value="all">Everyone absent</option></select></div><div id="fu-body"></div>`;
+    $('#fu').innerHTML = '<select id="fu-c" class="pillsel" aria-label="Campus"></select><div id="fu-tabs" class="fut"></div><div id="fu-body"></div>';
     $('#fu-c').onchange = e => { f.campus = e.target.value; render(); badge(); };
-    $('#fu-m').onchange = e => { f.min = +e.target.value; render(); badge(); };
-    $('#fu-s').onchange = e => { f.show = e.target.value; render(); badge(); };
+    $('#fu-tabs').onclick = e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); };
     $('#fu-body').onclick = onClick;
-    $('#fu-body').onchange = e => { if (e.target.dataset.rs !== undefined) { f.rsvc = e.target.value; render(); } };
+    $('#fu-body').onchange = e => {
+      const d = e.target.dataset;
+      if (d.rs !== undefined) f.rsvc = e.target.value; else if (d.fm !== undefined) f.min = +e.target.value; else if (d.fs !== undefined) f.show = e.target.value; else return;
+      render(); badge();
+    };
     built = true;
   }
   function onClick(e) {
@@ -170,7 +184,9 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.sec) { ex[d.sec] = !last[d.sec]; return render(); }
     if (d.grp) { ex.grp[d.grp] = !last.grp[d.grp]; return render(); }
+    if (d.do === 'filt') { showF = !showF; return render(); }
     if (d.do === 'viewall') return viewAll();
+    if (d.do === 'remnext') return remNext();
     if (d.do === 'remcopy') { const r = remInfo(); return r && copy(`Hi! 😊 See you ${r.when} at Celebteens (${r.svc.name}, ${r.svc.time}). We can't wait to see you!`, 'Message copied'); }
     if (d.do === 'remnums') { const r = remInfo(); return r && copy(r.teens.map(t => t.guardianPhone || t.phone).filter(Boolean).join('\n'), 'Numbers copied'); }
     if (d.do && d.do.startsWith('share:')) { const [, k, ...id] = d.do.split(':'); return share(k, id.join(':')); }
@@ -182,58 +198,56 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
     const V = getV(), fill = (id, h, v) => { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } el.value = v; };
     const noCamp = V.teens.some(t => t.status !== 'archived' && !V.branches.some(b => b.id === t.homeBranchId));
     fill('#fu-c', '<option value="all">All campuses</option>' + V.branches.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('') + (noCamp ? '<option value="__none">No home campus</option>' : ''), camp());
-    $('#fu-m').value = String(f.min); $('#fu-s').value = f.show;
-    if (!rows) return setBody('<p class="muted">Loading…</p>');
+    if (!rows) { setHtml('#fu-tabs', ''); return setBody('<p class="muted">Loading…</p>'); }
     const abs = visibleAbs(), bd = birthdays().filter(x => inCampus(x.t)), nv = newVisitors(), rem = remInfo();
-    const tm = new Map(V.teens.map(t => [t.id, t]));
-    const logRows = (V.followups || []).filter(x => tm.get(x.teenId) && inCampus(tm.get(x.teenId))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
+    const sent = rem ? sentSet(rem) : new Set();
+    const reach = rem ? rem.teens.filter(t => !sent.has(t.id) && (t.guardianPhone || t.phone)) : [];
+    // counts on the tabs; a red dot means something urgent (an overdue welcome call, or someone who has missed 5 or more)
+    setHtml('#fu-tabs', [['nv', 'New', nv.length, nv.some(x => x.overdue)], ['abs', 'Absent', abs.length, abs.some(a => a.missed >= 5)], ['bd', 'Birthdays', bd.length, false], ['rem', 'Remind', reach.length, false]]
+      .map(([k, l, n, u]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><b>${l}</b><i>${n}</i>${u ? '<span class="dot"></span>' : ''}</button>`).join(''));
     const chev = o => `<em class="chev ${o ? 'up' : ''}"></em>`;
     let h = '';
     const acc = (sec, title, n, o, extra = '') => `<button class="acc"${h ? ' style="margin-top:12px"' : ''} data-sec="${sec}"><span>${title} <small class="muted">${n}${extra}</small></span>${chev(o)}</button>`;
 
-    if (nv.length) { // 1. first visits: time-critical
-      const o = last.nv = ex.nv === null ? nv.length <= 10 : ex.nv;
-      h += acc('nv', 'New visitors', nv.length, o);
-      if (o) h += nv.map(x => `<button class="arow v" data-t="${esc(x.t.id)}" data-k="w"><span class="an"><b>${esc(x.t.fullName)}</b><small class="muted">${esc(bName(x.t.homeBranchId))} · added ${esc(sShort(x.t.dateAdded))}${x.w.owner ? ' · ' + esc(x.w.owner) : ''}</small></span><span class="am">${x.done}/3${x.overdue ? ' ⏰' : ''}</span></button>`).join('');
-    }
-
-    const aOpen = last.abs = ex.abs === null ? abs.length <= 10 : ex.abs; // 2. absentees
-    h += acc('abs', 'Absentees', abs.length, aOpen);
-    if (aOpen) {
-      h += abs.length ? '<div class="fubar"><button class="chip" data-do="viewall">View all details</button></div>' : '<p class="muted">Nobody to follow up. 🎉</p>';
+    if (tab === 'nv') { // first visits: time-critical
+      h += nv.length ? nv.map(x => `<button class="arow v" data-t="${esc(x.t.id)}" data-k="w"><span class="an"><b>${esc(x.t.fullName)}</b><small class="muted">${esc(bName(x.t.homeBranchId))} · added ${esc(sShort(x.t.dateAdded))}${x.w.owner ? ' · ' + esc(x.w.owner) : ''}</small></span><span class="am">${x.done}/3${x.overdue ? ' ⏰' : ''}</span></button>`).join('')
+        : '<p class="muted">No new visitors waiting for a welcome. 🎉</p>';
+    } else if (tab === 'abs') {
+      h += `<div class="two"><button class="chip wide" data-do="filt">Filters ${showF ? '▴' : '▾'}</button><button class="chip wide" data-do="viewall">View all details</button></div>`;
+      h += showF
+        ? `<div class="fpanel"><select data-fm>${[3, 4, 5].map(n => `<option value="${n}"${f.min === n ? ' selected' : ''}>Missed ${n} or more</option>`).join('')}</select><select data-fs><option value="need"${f.show === 'need' ? ' selected' : ''}>Needs follow-up</option><option value="all"${f.show === 'all' ? ' selected' : ''}>Everyone absent</option></select></div>`
+        : `<p class="muted sum">Missed ${f.min}+ · ${f.show === 'need' ? 'Needs follow-up' : 'Everyone absent'}</p>`;
+      if (!abs.length) h += '<p class="muted">Nobody to follow up. 🎉</p>';
       groupsOf(abs).forEach(g => {
         const key = 'a:' + g.id, gOpen = last.grp[key] = ex.grp[key] ?? g.items.length <= 10;
         h += `<div class="grph"><button class="grpt" data-grp="${esc(key)}"><b>${esc(g.name)}</b><small class="muted">${g.items.length}</small>${chev(gOpen)}</button><button class="chip" data-do="share:a:${esc(g.id)}">Share</button></div>`;
         if (gOpen) h += '<div class="arow h"><span>Name</span><span>Missed</span><span>Last seen</span></div>' + g.items.map(a =>
           `<button class="arow" data-t="${esc(a.t.id)}" data-k="a"><span class="an"><b>${esc(a.t.fullName)}</b>${a.fu ? `<small class="stch">${esc(STATUS[a.fu.status] || a.fu.status)} · ${esc(dShort(new Date(a.fu.at)))}</small>` : ''}</span><span class="am">${a.missed}</span><span class="al">${esc(sShort(a.last))}</span></button>`).join('');
       });
-    }
-
-    const bOpen = last.bd = ex.bd === null ? bd.length <= 10 : ex.bd; // 3. birthdays
-    h += acc('bd', 'Birthdays this week', bd.length, bOpen);
-    if (bOpen) {
+      const tm = new Map(V.teens.map(t => [t.id, t]));
+      const logRows = (V.followups || []).filter(x => tm.get(x.teenId) && inCampus(tm.get(x.teenId))).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 60);
+      if (logRows.length) { // every follow-up note, newest first (collapsed until opened)
+        const o = last.log = ex.log;
+        h += acc('log', 'Follow-up log', logRows.length, o);
+        if (o) h += logRows.map(x => `<button class="arow lg" data-t="${esc(x.teenId)}" data-k="l"><span class="an"><b>${esc(tm.get(x.teenId).fullName)}</b><small class="stch">${esc(STATUS[x.status] || x.status)} · ${esc(x.by || 'someone')} · ${esc(dShort(new Date(x.at)))}</small>${x.note ? `<small class="muted">${esc(x.note)}</small>` : ''}</span></button>`).join('');
+      }
+    } else if (tab === 'bd') {
       if (!bd.length) h += '<p class="muted">No birthdays this week.</p>';
       groupsOf(bd).forEach(g => {
         const key = 'b:' + g.id, gOpen = last.grp[key] = ex.grp[key] ?? g.items.length <= 10;
         h += `<div class="grph"><button class="grpt" data-grp="${esc(key)}"><b>${esc(g.name)}</b><small class="muted">${g.items.length}</small>${chev(gOpen)}</button><button class="chip" data-do="share:b:${esc(g.id)}">Share</button></div>`;
         if (gOpen) h += g.items.map(x => `<button class="arow b" data-t="${esc(x.t.id)}" data-k="b"><span class="an"><b>${esc(x.t.fullName)}</b><small class="muted">turns ${x.age}</small></span><span class="al">${x.d.toDateString() === new Date().toDateString() ? '🎂 Today' : esc(dShort(x.d))}</span></button>`).join('');
       });
-    }
-
-    if (rem && rem.teens.length) { // 4. reminders
-      const sent = sentSet(rem), o = last.rem = ex.rem === null ? rem.teens.length <= 10 : ex.rem;
-      h += acc('rem', `Remind for ${esc(rem.svc.day || '')} ${esc(rem.svc.time || '')}`, rem.teens.length, o, sent.size ? ` · ${sent.size} sent` : '');
-      if (o) h += `<div class="fubar"><select data-rs>${rem.svcs.map(s => `<option value="${esc(s.id)}"${s.id === rem.svc.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-        <div class="two"><button class="chip" data-do="remcopy">Copy message</button><button class="chip" data-do="remnums">Copy numbers</button></div></div>` +
-        rem.teens.map(t => { const toG = !!t.guardianPhone, p = t.guardianPhone || t.phone;
-          return `<div class="arow rm"><span class="an"><b>${esc(t.fullName)}</b><small class="muted">${toG ? 'to guardian' + (t.guardianName ? ' · ' + esc(t.guardianName) : '') : 'to teen'}</small></span>${p ? `<a class="ico wa" data-rem="${esc(t.id)}" href="${esc(waUrl(p, remMsg(rem, t, toG)))}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(t.fullName)}" title="WhatsApp">${ICO_WA}</a>` : '<span class="muted">no number</span>'}<span class="sent">${sent.has(t.id) ? '✓ sent' : ''}</span></div>`; }).join('');
-    }
-
-    if (logRows.length) { // 5. every follow-up note, newest first (collapsed until opened)
-      const o = last.log = ex.log;
-      h += acc('log', 'Follow-up log', logRows.length, o);
-      if (o) h += logRows.map(x => `<button class="arow lg" data-t="${esc(x.teenId)}" data-k="l"><span class="an"><b>${esc(tm.get(x.teenId).fullName)}</b><small class="stch">${esc(STATUS[x.status] || x.status)} · ${esc(x.by || 'someone')} · ${esc(dShort(new Date(x.at)))}</small>${x.note ? `<small class="muted">${esc(x.note)}</small>` : ''}</span></button>`).join('');
-    }
+    } else if (rem && rem.teens.length) { // reminders: not-yet-messaged first, the messaged ones tucked away
+      const row = t => { const toG = !!t.guardianPhone, p = t.guardianPhone || t.phone;
+        return `<div class="arow rm"><span class="an"><b>${esc(t.fullName)}</b><small class="muted">${toG ? 'to guardian' + (t.guardianName ? ' · ' + esc(t.guardianName) : '') : 'to teen'}</small></span>${p ? `<a class="ico wa" data-rem="${esc(t.id)}" href="${esc(waUrl(p, remMsg(rem, t, toG)))}" target="_blank" rel="noopener" aria-label="WhatsApp ${esc(t.fullName)}" title="WhatsApp">${ICO_WA}</a>` : '<span class="muted">no number</span>'}<span class="sent">${sent.has(t.id) ? '✓ sent' : ''}</span></div>`; };
+      const todo = rem.teens.filter(t => !sent.has(t.id)), done = rem.teens.filter(t => sent.has(t.id));
+      h += `<select data-rs>${rem.svcs.map(s => `<option value="${esc(s.id)}"${s.id === rem.svc.id ? ' selected' : ''}>${esc(s.name)} · ${esc(s.day || '')} ${esc(s.time || '')}</option>`).join('')}</select>
+        <button class="btn primary" data-do="remnext" ${reach.length ? '' : 'disabled'} style="margin:0 0 8px">Next unsent</button>
+        <div class="selrow"><span class="muted">${sent.size} of ${rem.teens.length} sent</span><span><button class="chip" data-do="remcopy">Copy message</button> <button class="chip" data-do="remnums">Copy numbers</button></span></div>`;
+      h += todo.map(row).join('') || '<p class="muted">Everyone has been messaged. 🎉</p>';
+      if (done.length) { const o = last.sent = ex.sent; h += acc('sent', 'Sent', done.length, o); if (o) h += done.map(row).join(''); }
+    } else h += '<p class="muted">Nobody to remind yet. This fills in after a few Sundays of check-ins.</p>';
     setBody(h);
   }
   function badge() { // number on the tab: teens who still need a follow-up on this phone's campus (absentees + unfinished new visitors)
@@ -318,7 +332,7 @@ export function initFollowup({ store, getV, getCtx, esc, toast, sheet, closeShee
   }
 
   return {
-    show() { if (!built) build(); render(); load(); badge(); },
+    show() { if (!built) build(); tab = pickTab(); render(); load(); badge(); },
     onData() { badge(); if (built && !$('#fu').hidden) render(); },
     load, info,
   };
