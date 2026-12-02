@@ -168,6 +168,34 @@ select.pillsel{width:auto;min-width:150px;max-width:100%;min-height:40px;font-si
 .fut button.on{background:var(--pri);border-color:var(--pri);color:#fff}
 .fut .dot{position:absolute;top:5px;right:7px;width:10px;height:10px;border-radius:50%;background:#dc2626;border:2px solid #fff}
 .chip.wide{width:100%;min-height:44px}.fpanel{margin:8px 0}.sum{margin:6px 0 4px;font-size:13px}
+/* ---- soft, rounded look: greeting header, floating bottom bar, pastel tiles ---- */
+:root{--rose:#fbeeec;--sky:#e9f0fd;--mint:#e7f6ee;--lav:#f1edfb;--peach:#fdf0e3;--hh:80px}
+body{background:linear-gradient(180deg,#fbeeec 0,var(--bg) 240px) no-repeat,var(--bg)}
+header{background:transparent;border-bottom:0;box-shadow:none;padding:calc(12px + env(safe-area-inset-top)) 14px 10px}
+.brand{background:#fff;border-radius:22px;padding:6px 16px 6px 8px;box-shadow:0 2px 12px rgba(28,25,23,.07);gap:10px}
+.brand img{width:40px;height:40px}
+.hello{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+#greet{font-weight:700;font-size:15px;white-space:nowrap}
+header b{font-size:12px;font-weight:600;color:var(--mut)}
+.pill{box-shadow:0 2px 10px rgba(28,25,23,.06)}
+.bar.sticky,.fut{top:calc(var(--hh) + env(safe-area-inset-top))}
+.row,.acc,.arow,.vcard,.step{border-radius:20px;box-shadow:0 2px 10px rgba(28,25,23,.04)}
+.src,.m{border-radius:22px}.btn{border-radius:18px}
+select,input{border-radius:16px}
+.card{border-radius:28px 28px 0 0}
+.fut button{border-radius:18px}
+.m{border:0;padding:14px 16px}.m b{font-size:30px;letter-spacing:-.5px}
+.mg .m:nth-child(4n+1){background:var(--rose)}.mg .m:nth-child(4n+2){background:var(--sky)}.mg .m:nth-child(4n+3){background:var(--mint)}.mg .m:nth-child(4n){background:var(--lav)}
+nav{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));border:1px solid rgba(231,226,224,.9);border-radius:30px;background:rgba(255,255,255,.97);box-shadow:0 10px 30px rgba(28,25,23,.14);padding:6px;gap:2px;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+nav button{min-height:58px;border-radius:24px;font-size:11.5px;letter-spacing:-.1px}
+nav button.on{background:var(--tint);color:var(--pri)}
+.badge{top:3px}
+.fab{bottom:calc(100px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(172px + env(safe-area-inset-bottom))}
+body[data-tab]:not([data-tab="in"]){padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+#set{min-height:calc(100vh - 180px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:calc(100dvh - 180px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+nav button{font-size:11px}nav button span{white-space:nowrap}
+.two>*{min-width:0}input[type=date]{min-width:0;font-size:15px;padding:0 10px}
 </style></head><body>
 
 <div id="login" class="login" hidden>
@@ -181,7 +209,7 @@ select.pillsel{width:auto;min-width:150px;max-width:100%;min-height:40px;font-si
 </div>
 
 <div id="app" hidden>
-  <header><div class="brand"><img src="logo.png" alt="" width="36" height="36"><b>Check In</b></div><span id="sync" class="pill saved">● Saved</span></header>
+  <header><div class="brand"><img src="logo.png" alt="" width="40" height="40"><div class="hello"><span id="greet">Hello 👋</span><b>Check In</b></div></div><span id="sync" class="pill saved">● Saved</span></header>
   <div class="wrap">
     <main id="checkin">
       <div class="when"><button type="button" id="date-btn" class="datebtn"></button><button type="button" id="time-btn" class="timebtn"></button></div>
@@ -332,10 +360,14 @@ $('#time-btn').onclick = timeSheet;
 $('#whenbar').onclick = e => { const w = e.target.closest('button')?.dataset.w; if (w === 'today') setViewDate(today); else if (w === 'reset') { timeOv = null; updateWhen(); } };
 setInterval(() => { if (!document.hidden) updateWhen(); }, 15000);
 
+function greet() { // "Good morning, Chidi 👋" (the name entered at login)
+  const h = new Date().getHours(), n = String(store.auth.usher || '').trim().split(/\s+/)[0];
+  const t = `${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}${n ? ', ' + n : ''} 👋`, el = $('#greet'); if (el && el.textContent !== t) el.textContent = t;
+}
 function render() {
   const d = todayStr();
   if (d !== today) { const follow = viewDate === today; today = d; if (follow) { viewDate = d; timeOv = null; } store.start(viewDate); loadRecent(true); } // app left open overnight: move to the new day
-  updateWhen();
+  updateWhen(); greet();
   fixCtx();
   const list = $('#list');
   if (!ctx.serviceId) { list.innerHTML = '<p class="muted">Add a branch and a service in Settings (Admin PIN) to start.</p>'; return; }
