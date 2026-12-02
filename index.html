@@ -196,6 +196,25 @@ body[data-tab]:not([data-tab="in"]){padding-bottom:calc(104px + env(safe-area-in
 #set{min-height:calc(100vh - 180px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:calc(100dvh - 180px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 nav button{font-size:11px}nav button span{white-space:nowrap}
 .two>*{min-width:0}input[type=date]{min-width:0;font-size:15px;padding:0 10px}
+.srch{display:flex;gap:8px;align-items:center;margin:0 0 10px}.srch input{flex:1;margin:0;min-width:0}
+.roundbtn{flex:none;width:52px;height:52px;border-radius:16px;border:1.5px solid var(--line);background:#fff;color:var(--pri);display:grid;place-items:center;padding:0}
+.roundbtn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sub2{position:static;padding:0;grid-template-columns:1fr 1fr;margin:0 0 10px;background:none}
+.sub2 button:not(.on):nth-child(1){background:var(--sky)}.sub2 button:not(.on):nth-child(2){background:var(--lav)}
+.fut:not(.sub2) button:not(.on):nth-child(1){background:var(--mint)}.fut:not(.sub2) button:not(.on):nth-child(2){background:var(--rose)}
+.fut:not(.sub2) button:not(.on):nth-child(3){background:var(--peach)}.fut:not(.sub2) button:not(.on):nth-child(4){background:var(--sky)}
+.fut button:not(.on){border-color:transparent}
+/* ---- Settings: small section titles, grouped rows with round icon badges ---- */
+.sech{font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--mut);margin:18px 4px 8px}
+.grp{background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 2px 10px rgba(28,25,23,.04);overflow:hidden}
+.srow{display:flex;align-items:center;gap:12px;width:100%;padding:14px 16px;border:0;border-bottom:1px solid var(--line);background:none;font:inherit;color:var(--ink);text-align:left;min-height:64px}
+.srow:last-child{border-bottom:0}.srow.col{flex-direction:column;align-items:stretch;gap:10px}.srow-h{display:flex;align-items:center;gap:12px;font-size:16px}
+.srow .btn{margin-top:0}.srow input{margin:0}
+.stxt{flex:1;min-width:0}.stxt b{display:block}.stxt small{display:block;color:var(--mut);font-size:13px}
+.ib{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center}.ib svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib.rose{background:var(--rose);color:var(--pri)}.ib.lav{background:var(--lav);color:#6d4fc2}.ib.sky{background:var(--sky);color:#2f5fb8}.ib.mint{background:var(--mint);color:#1f8a56}
+.srow .chv{width:18px;height:18px;fill:none;stroke:var(--mut);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.addbtn{margin-top:12px}
 </style></head><body>
 
 <div id="login" class="login" hidden>
@@ -216,9 +235,9 @@ nav button{font-size:11px}nav button span{white-space:nowrap}
       <div id="whenbar" class="whenbar" hidden></div>
       <div><select id="branch"></select><select id="service"></select></div>
       <div class="seg"><button id="t-in" class="on">Check In (<span id="cnt-in">0</span>)</button><button id="t-out">Check Out (<span id="cnt">0</span>)</button></div>
-      <input id="q" type="search" placeholder="Search name…" autocomplete="off">
+      <div id="sub" class="fut sub2"></div>
+      <div class="srch"><input id="q" type="search" placeholder="Search name…" autocomplete="off"><button type="button" id="rep" class="roundbtn" aria-label="Today's report" title="Today's report" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg></button></div>
       <div id="list"></div>
-      <div id="report"></div>
       <button class="fab" id="add">+ New teen</button>
     </main>
     <main id="records" hidden></main>
@@ -250,7 +269,7 @@ const hm = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute
 const store = createStore({ url: APPS_SCRIPT_URL, onError: (op, e) => toast(e.message, 'err') });
 let today = todayStr(), viewDate = today, timeOv = null; // viewDate: the day on screen (admins can go back); timeOv: a time typed by hand, cleared on refresh
 let V = store.view(), mode = 'in', q = '', ctx = JSON.parse(localStorage.getItem('att.ctx') || '{}');
-let accT = null, lastOpenT = true, accR = false, accO = false, accIn = false, accE = true;
+let subIn = 'exp', subInAuto = true, subOut = 'still'; // side-by-side sub-tabs on Check In / Check Out
 const sel = { in: null, out: null }; // "Select several": null = off, a Set while on
 let recent = JSON.parse(localStorage.getItem('att.recent') || '{"rows":[],"day":"","at":0}'); // Teenagers list: null = automatic (collapsed above 10)
 
@@ -287,8 +306,8 @@ function fixCtx() {
   fill('#branch', V.branches.map(b => [b.id, b.name]), ctx.branchId);
   fill('#service', sv.map(s => [s.id, `${s.name} · ${s.day} ${s.time}`]), ctx.serviceId);
 }
-$('#branch').onchange = e => { accT = null; sel.in = sel.out = null; ctx.branchId = e.target.value; ctx.serviceId = ''; render(); };
-$('#service').onchange = e => { accT = null; sel.in = sel.out = null; ctx.serviceId = e.target.value; render(); };
+$('#branch').onchange = e => { subInAuto = true; sel.in = sel.out = null; ctx.branchId = e.target.value; ctx.serviceId = ''; render(); };
+$('#service').onchange = e => { subInAuto = true; sel.in = sel.out = null; ctx.serviceId = e.target.value; render(); };
 
 /* ---------- list rendering ---------- */
 /* ---------- date and time of a check-in ---------- */
@@ -317,7 +336,7 @@ function outOk(rows, w) { // a check-out cannot be earlier than the check-in
 }
 function setViewDate(d) {
   if (d > today || (d !== today && V.role !== 'admin')) return;
-  viewDate = d; timeOv = null; sel.in = sel.out = null; accT = null; q = ''; $('#q').value = '';
+  viewDate = d; timeOv = null; sel.in = sel.out = null; subInAuto = true; q = ''; $('#q').value = '';
   store.start(viewDate); render();
 }
 let whenHtml = '';
@@ -377,7 +396,7 @@ function render() {
   const open = att.filter(r => !r.checkOut), byTeen = new Map(here.map(r => [r.teenId, r]));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), hit = n => words.every(w => n.toLowerCase().includes(w));
   $('#cnt-in').textContent = att.length; $('#cnt').textContent = att.length - open.length; // Check In = everyone checked in; Check Out = how many have left
-  $('#q').hidden = false; $('#report').innerHTML = V.role === 'admin' ? reportHtml() : ''; // report is for admins only
+  $('#rep').hidden = V.role !== 'admin'; // today's report icon: admins only
   const campus = id => V.branches.find(b => b.id === id)?.name || '';
   // two teens with the same name get a small tag (birthday, else guardian, else phone ending) so they can be told apart
   const normN = s => String(s).toLowerCase().replace(/\s+/g, ' ').trim(), dupN = new Map();
@@ -402,35 +421,36 @@ function render() {
       return `<button class="row ${a ? 'done' : ''}" data-t="${esc(t.id)}" ${a ? 'disabled' : ''}><span><b>${esc(t.fullName)}</b><small>${sub}</small></span><i>${lab}</i></button>`;
     };
     const found = V.teens.filter(t => t.status !== 'archived' && hit(t.fullName)).sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const exp = expectedTeens(), searching = words.length > 0;
+    const view = searching ? 'all' : (subInAuto && !exp.length ? 'all' : subIn); // typing a name always shows the matches
+    setH('#sub', [['exp', viewDate === today ? 'Expected today' : 'Expected', exp.length], ['all', searching ? 'Results' : 'All teenagers', found.length]]
+      .map(([key, label, n]) => `<button class="${view === key ? 'on' : ''}" data-sub="${key}"><b>${label}</b><i>${n}</i></button>`).join(''));
     let html = selOn ? bar('icancel', 'igo', 'Check in selected', k) + selrow(k, 'isall') : '';
-    if (words.length) { // typing a name shows only the matches
-      html += `<button class="acc" data-acc="i"><span>Results <small class="muted">${found.length}</small></span><em class="chev up"></em></button>` + (found.slice(0, 300).map(row).join('') || '<p class="muted">No match. Tap “+ New teen”.</p>');
-    } else {
-      const exp = expectedTeens();
-      if (exp.length) {
-        html += `<button class="acc" data-acc="e"><span>${viewDate === today ? 'Expected today' : 'Expected'} <small class="muted">${exp.length}</small></span><em class="chev ${accE ? 'up' : ''}"></em></button>`;
-        if (accE) html += (selOn ? '' : '<div class="bar one"><button class="btn" data-do="isel">Select several</button></div>') + exp.map(row).join('');
-      }
-      html += `<button class="acc" data-acc="i" style="margin-top:10px"><span>All teenagers <small class="muted">${found.length}</small></span><em class="chev ${accIn ? 'up' : ''}"></em></button>` + (accIn ? found.slice(0, 300).map(row).join('') : '');
-    }
+    if (view === 'exp') html += exp.length ? (selOn ? '' : '<div class="bar one"><button class="btn" data-do="isel">Select several</button></div>') + exp.map(row).join('') : '<p class="muted">Everyone expected is in. ✓</p>';
+    else html += found.slice(0, 300).map(row).join('') || `<p class="muted">${searching ? 'No match. Tap “+ New teen”.' : 'No teenagers yet.'}</p>`;
     list.innerHTML = html;
   } else {
     const selOn = sel.out !== null, key = r => r.opId || r.id;
     if (selOn) { const live = new Set(open.map(key)); [...sel.out].forEach(x => { if (!live.has(x)) sel.out.delete(x); }); }
     const k = selOn ? sel.out.size : 0;
     const rows = open.map(a => ({ a, n: tm.get(a.teenId)?.fullName || 'Unknown' })).filter(x => hit(x.n)).sort((x, y) => x.n.localeCompare(y.n));
-    const openT = selOn || (accT === null ? open.length <= 10 : accT); lastOpenT = openT;
     const outRows = att.filter(r => r.checkOut).map(a => ({ a, n: tm.get(a.teenId)?.fullName || 'Unknown' })).filter(x => hit(x.n)).sort((x, y) => y.a.checkOut.localeCompare(x.a.checkOut));
-    const outHtml = `<button class="acc" data-acc="o" style="margin-top:10px"><span>Checked out <small class="muted">${att.length - open.length}</small></span><em class="chev ${accO ? 'up' : ''}"></em></button>` +
-      (accO ? outRows.map(({ a, n }) => `<div class="row outrow"><span><b>${esc(n)}</b><small>In ${hm(a.checkIn)} · Out ${hm(a.checkOut)}${a.pending ? ' · syncing' : ''}${tg(a)}</small></span><i>✓ Out</i></div>`).join('') || '<p class="muted">Nobody checked out yet.</p>' : '');
+    const view = selOn ? 'still' : subOut;
+    setH('#sub', [['still', 'Still in', open.length], ['out', 'Checked out', att.length - open.length]].map(([key2, label, n]) => `<button class="${view === key2 ? 'on' : ''}" data-sub="${key2}"><b>${label}</b><i>${n}</i></button>`).join(''));
     const rowHtml = ({ a, n }) => `<button class="row" data-a="${esc(a.id)}"><span><b>${esc(n)}</b><small>In ${hm(a.checkIn)}${a.pending ? ' · syncing' : ''}${tg(a)}</small></span><i>${selOn ? `<span class="ck ${sel.out.has(key(a)) ? 'on' : ''}"></span>` : 'Check out'}</i></button>`;
     const top = open.length && !selOn ? `<div class="bar"><button class="btn" data-do="osel">Select several</button><button class="btn warn" data-do="ocoall">Check out all (${open.length})</button></div>` : '';
-    const body = top + (rows.map(rowHtml).join('') || '<p class="muted">Nobody checked in yet.</p>');
-    list.innerHTML = (selOn ? bar('ocancel', 'ogo', 'Check out selected', k) + selrow(k, 'osall') : '') +
-      `<button class="acc" data-acc="t"><span>Teenagers <small class="muted">${open.length} still in</small></span><em class="chev ${openT ? 'up' : ''}"></em></button>` + (openT ? body : '') + outHtml;
-    $('#q').hidden = !openT;
+    const empty = words.length ? 'No match.' : att.length ? 'Everyone has been checked out.' : 'Nobody checked in yet.';
+    const still = top + (rows.map(rowHtml).join('') || `<p class="muted">${empty}</p>`);
+    const gone = outRows.map(({ a, n }) => `<div class="row outrow"><span><b>${esc(n)}</b><small>In ${hm(a.checkIn)} · Out ${hm(a.checkOut)}${a.pending ? ' · syncing' : ''}${tg(a)}</small></span><i>✓ Out</i></div>`).join('') || `<p class="muted">${words.length ? 'No match.' : 'Nobody checked out yet.'}</p>`;
+    list.innerHTML = (selOn ? bar('ocancel', 'ogo', 'Check out selected', k) + selrow(k, 'osall') : '') + (view === 'still' ? still : gone);
   }
 }
+function setH(id, h) { const el = $(id); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } }
+$('#sub').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (mode === 'in') { subIn = b.dataset.sub; subInAuto = false; if (subIn === 'exp' && q) { q = ''; $('#q').value = ''; } } else subOut = b.dataset.sub;
+  render();
+};
 // "Expected today": teens who came to this campus and service in the last 4 weeks and are not in yet
 function expectedTeens() {
   const inToday = new Set(V.attendance.filter(r => r.serviceId === ctx.serviceId && r.date === viewDate && r.status !== 'void').map(r => r.teenId));
@@ -453,10 +473,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) load
 $('#list').onclick = e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const dd = b.dataset;
-  if (dd.acc === 'i') { accIn = !accIn; return render(); }
-  if (dd.acc === 'e') { accE = !accE; return render(); }
-  if (dd.acc === 'o') { accO = !accO; return render(); }
-  if (dd.acc) { accT = !lastOpenT; return render(); }
   if (dd.do) return act(dd.do);
   if (dd.t) {
     if (sel.in) { sel.in.has(dd.t) ? sel.in.delete(dd.t) : sel.in.add(dd.t); return render(); }
@@ -495,24 +511,26 @@ function checkOutMany() {
   sel.out = null; render();
   toast(`${rows.length} checked out`, 'ok', () => rows.forEach(a => store.undoCheckOut(a)));
 }
-function reportHtml() {
+function reportBody() {
   const rows = V.attendance.filter(r => r.date === viewDate && r.status !== 'void');
   const cnt = a => [a.length, a.filter(r => r.checkOut).length];
   const mine = rows.filter(r => r.branchId === ctx.branchId), [tin, tout] = cnt(mine);
   const line = (k, a, b, c, cls = '') => `<div class="rep ${cls}"><span>${esc(k)}</span><b>${a}</b><b>${b}</b><b>${c}</b></div>`;
-  let h = `<button class="acc" data-acc="r"><span>${viewDate === today ? 'Report for today' : 'Report for ' + shortDate(viewDate)} <small class="muted">${tin} in · ${tout} out</small></span><em class="chev ${accR ? 'up' : ''}"></em></button>`;
-  if (!accR) return h;
   const bn = V.branches.find(b => b.id === ctx.branchId)?.name || '';
-  h += `<div class="src"><b>${longDate(viewDate)}</b><p class="muted" style="margin:2px 0 6px">${esc(bn)}</p>` + line('Service', 'In', 'Out', 'Still in', 'h');
+  let h = `<b>${longDate(viewDate)}</b><p class="muted" style="margin:2px 0 6px">${esc(bn)}</p>` + line('Service', 'In', 'Out', 'Still in', 'h');
   V.services.filter(s => svcAt(s, ctx.branchId)).forEach(s => { const [i, o] = cnt(mine.filter(r => r.serviceId === s.id)); h += line(s.name, i, o, i - o); });
   h += line('Total', tin, tout, tin - tout, 't');
   if (V.branches.length > 1) {
     h += `<p style="margin:14px 0 2px"><b>All campuses${viewDate === today ? ' today' : ''}</b></p>` + line('Campus', 'In', 'Out', 'Still in', 'h');
     V.branches.forEach(b => { const [i, o] = cnt(rows.filter(r => r.branchId === b.id)); h += line(b.name, i, o, i - o); });
   }
-  return h + '</div>';
+  return h;
 }
-$('#report').onclick = e => { if (e.target.closest('[data-acc]')) { accR = !accR; render(); } };
+function reportSheet() { // the clipboard icon next to the search box (admins only)
+  sheet(`<div class="left"><div class="hd"><h2>${viewDate === today ? 'Report for today' : 'Report for ' + shortDate(viewDate)}</h2><button class="x" id="rp-x" aria-label="Close">✕</button></div>${reportBody()}<button class="btn ghost" id="rp-c">Close</button></div>`);
+  $('#rp-x').onclick = closeSheet; $('#rp-c').onclick = closeSheet;
+}
+$('#rep').onclick = () => { if (V.role === 'admin') reportSheet(); };
 function coAll() {
   const rows = V.attendance.filter(r => r.serviceId === ctx.serviceId && r.branchId === ctx.branchId && r.date === viewDate && r.status !== 'void' && !r.checkOut);
   if (!rows.length) return;

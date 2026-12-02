@@ -16,12 +16,19 @@ export function initSettings({ store, getV, esc, toast, sheet, closeSheet, unloc
     let h;
     if (!isAdmin()) h = `<h2>Settings</h2><p class="muted">Settings need the Admin PIN.</p><button class="btn" data-a="unlock">Unlock (Admin PIN)</button>`;
     else {
-      h = `<h2>Team access code</h2><div class="src"><input id="s-code" value="${esc(V.teamCode || '')}" placeholder="Team access code"><button class="btn" data-a="code">Save code</button></div>
-        <h2>Admin PIN</h2><div class="src"><input id="s-pin" type="password" inputmode="numeric" placeholder="New PIN (4–8 digits)"><button class="btn" data-a="pin">Change PIN</button></div>
-        <h2>Branches</h2>${V.branches.map(b => `<button class="row" data-a="b-edit" data-id="${esc(b.id)}"><span><b>${esc(b.name)}</b><small>${esc(b.location)}</small></span><i>Edit</i></button>`).join('')}
-        <button class="btn" data-a="b-new">+ Add branch</button>
-        <h2>Services</h2>${V.services.map(s => `<button class="row" data-a="s-edit" data-id="${esc(s.id)}"><span><b>${esc(s.name)}</b><small>${esc([s.day, s.time, svcBranches(s).map(bName).join(', ')].filter(Boolean).join(' · '))}</small></span><i>Edit</i></button>`).join('')}
-        <button class="btn" data-a="s-new">+ Add service</button>`;
+      const ic = (p, c) => `<span class="ib ${c}"><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg></span>`;
+      const KEY = '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>';
+      const LOCK = '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>';
+      const PIN = '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>';
+      const CLOCK = '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>';
+      const CHV = '<svg class="chv" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+      h = `<div class="sech">Security</div><div class="grp">
+        <div class="srow col"><div class="srow-h">${ic(KEY, 'rose')}<b>Team access code</b></div><input id="s-code" value="${esc(V.teamCode || '')}" placeholder="Team access code"><button class="btn" data-a="code">Save code</button></div>
+        <div class="srow col"><div class="srow-h">${ic(LOCK, 'lav')}<b>Admin PIN</b></div><input id="s-pin" type="password" inputmode="numeric" placeholder="New PIN (4–8 digits)"><button class="btn" data-a="pin">Change PIN</button></div></div>
+        <div class="sech">Branches</div>${V.branches.length ? `<div class="grp">${V.branches.map(b => `<button class="srow" data-a="b-edit" data-id="${esc(b.id)}">${ic(PIN, 'sky')}<span class="stxt"><b>${esc(b.name)}</b><small>${esc(b.location)}</small></span>${CHV}</button>`).join('')}</div>` : ''}
+        <button class="btn addbtn" data-a="b-new">+ Add branch</button>
+        <div class="sech">Services</div>${V.services.length ? `<div class="grp">${V.services.map(s => `<button class="srow" data-a="s-edit" data-id="${esc(s.id)}">${ic(CLOCK, 'mint')}<span class="stxt"><b>${esc(s.name)}</b><small>${esc([s.day, s.time, svcBranches(s).map(bName).join(', ')].filter(Boolean).join(' · '))}</small></span>${CHV}</button>`).join('')}</div>` : ''}
+        <button class="btn addbtn" data-a="s-new">+ Add service</button>`;
     }
     h += FOOT;
     if (h !== last) { root.innerHTML = h; last = h; }
