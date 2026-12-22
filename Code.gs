@@ -5,14 +5,15 @@
  * The browser only ever talks to this script, never to the Sheet.
  */
 const SCHEMA = {
-  Teenagers: ['id','fullName','gender','age','dob','phone','guardianName','guardianPhone','homeBranchId','medicalNotes','dateAdded','status','opId','firstTimer'],
-  Branches:  ['id','name','location'],
+  Teenagers: ['id','fullName','gender','age','dob','phone','guardianName','guardianPhone','homeBranchId','medicalNotes','dateAdded','status','opId','firstTimer','selfEntered'],
+  Branches:  ['id','name','location','selfCode','lat','lng','geo','tz'],
   Services:  ['id','name','day','time','branchId'],
   Attendance:['id','teenId','branchId','serviceId','date','checkIn','checkOut','checkoutNote','guardianCode','checkedInBy','checkedOutBy','codeCheck','status','opId','teenName','branchName','serviceName','adjusted'],
   FollowUps: ['id','teenId','teenName','status','note','by','at','opId'],
-  Welcome: ['id','teenId','teenName','step','value','by','at','opId']
+  Welcome: ['id','teenId','teenName','step','value','by','at','opId'],
+  SelfPending: ['id','kind','teenId','teenName','branchId','serviceId','date','at','guardianCode','geo','payload','status','by','opId']
 };
-const TEEN_EDIT = ['fullName','gender','age','dob','phone','guardianName','guardianPhone','homeBranchId','medicalNotes','status','firstTimer'];
+const TEEN_EDIT = ['fullName','gender','age','dob','phone','guardianName','guardianPhone','homeBranchId','medicalNotes','status','firstTimer','selfEntered'];
 const ADMIN_ONLY = ['medicalNotes']; // the team can see guardian phone numbers (vetted users); medical notes stay admin-only
 
 function setup() {
@@ -29,6 +30,7 @@ function setup() {
   if (!p.getProperty('ADMIN_PIN')) p.setProperty('ADMIN_PIN', '0000');
   if (!p.getProperty('REV')) p.setProperty('REV', String(Date.now()));
   backfillNames(); // fills teen / campus / service names on existing attendance rows (safe to run again)
+  ensureSelfCodes_(); // every campus gets a door code for self check-in
 }
 
 /* ---------- HTTP entry ---------- */
@@ -36,6 +38,7 @@ function doGet() { return json_({ ok: true, service: 'attendance' }); }
 function doPost(e) {
   try {
     const p = JSON.parse(e.postData.contents);
+    if (/^self(Info|Search|CheckIn|New|Complete)$/.test(p.action || '')) return json_({ ok: true, data: selfRoute_(p) }); // public self check-in: guarded by the campus door code, not the team code
     return json_({ ok: true, data: route_(p, role_(p)) });
   } catch (err) {
     return json_({ ok: false, error: err.code || 'server_error', message: String(err.message || err) });
@@ -54,7 +57,7 @@ function role_(p) {
 const ROUTES = { // [handler, adminOnly]
   state: [state_, false], addFollowUp: [addFollowUp_, false], welcomeStep: [welcomeStep_, false], checkIn: [checkIn_, false], checkOut: [checkOut_, false], checkOutAll: [checkOutAll_, false],
   undoCheckIn: [undoCheckIn_, false], undoCheckOut: [undoCheckOut_, false], addTeen: [addTeen_, false],
-  saveTeen: [saveTeen_, true], saveBranch: [p => saveSimple_('Branches', ['name','location'], 'b', p.item), true],
+  saveTeen: [saveTeen_, true], saveBranch: [saveBranch_, true], fillBlanks: [fillBlanks_, false], decideSelf: [decideSelf_, false],
   saveService: [p => saveSimple_('Services', ['name','day','time','branchId'], 's', p.item), true],
   setSecrets: [setSecrets_, true], attendanceRange: [attendanceRange_, false], bulkAdd: [bulkAdd_, true], readSheet: [readSheet_, true]
 };
@@ -108,6 +111,7 @@ function withLock_(fn) {
 function state_(p, role) {
   const pr = PropertiesService.getScriptProperties(), rev = pr.getProperty('REV');
   if (p.rev && p.rev === rev) return { rev, role, unchanged: true };
+  if (role === 'admin') ensureSelfCodes_();
   return {
     rev, role,
     teamCode: role === 'admin' ? pr.getProperty('TEAM_CODE') : null,
@@ -116,7 +120,8 @@ function state_(p, role) {
     branches: tbl_('Branches').all().map(strip_),
     services: tbl_('Services').all().map(strip_),
     followups: followups_(),
-    welcome: welcome_()
+    welcome: welcome_(),
+    selfPending: selfPending_()
   };
 }
 function attendanceRange_(p) {
@@ -314,5 +319,189 @@ function welcomeStep_(p) {
     const rec = { id: newId_('w'), teenId: t.id, teenName: t.fullName, step: p.step, value: String(p.value || '').slice(0, 40), by: p.by || '', at: time_(p.at), opId: p.opId || '' };
     W.add(rec);
     return { welcome: strip_(rec) };
+  });
+}
+
+/* ====================== Self check-in (the public page self.html) ====================== */
+// Every campus has a 4-digit door code (on the poster). The code picks the campus. Check-in is open from 30 minutes before a service starts until
+// 2 hours after it starts. Existing teens join the list straight away when their phone is at the campus (or the location check is off);
+// otherwise, and for every new teen, an usher approves.
+function nowDate_() { return new Date(); } // (a test can replace this)
+const GEO_RADIUS_M = 200;
+const DAYNAMES_ = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const tzOf_ = b => b.tz || 'Africa/Lagos';
+const clean_ = (s, n) => String(s == null ? '' : s).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, n || 80);
+function parseMins_(t) {
+  const m = String(t || '').match(/(\d{1,2})[:.](\d{2})\s*(am|pm)?/i); if (!m) return null;
+  let h = +m[1]; const ap = (m[3] || '').toLowerCase(); if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0;
+  return h * 60 + +m[2];
+}
+const svcBranches_ = s => String(s.branchId || '').replace(/[\[\]]/g, '').split(/[;,]/).map(x => x.trim()).filter(Boolean);
+const campusServices_ = b => tbl_('Services').all().filter(s => { const br = svcBranches_(s); return !br.length || br.indexOf(b.id) >= 0; });
+function localNow_(b, now) {
+  const tz = tzOf_(b), hm = Utilities.formatDate(now, tz, 'HH:mm').split(':');
+  return { date: Utilities.formatDate(now, tz, 'yyyy-MM-dd'), day: Utilities.formatDate(now, tz, 'EEEE').toLowerCase(), mins: +hm[0] * 60 + +hm[1] };
+}
+function openServices_(b, now) {
+  const L = localNow_(b, now);
+  return campusServices_(b).filter(s => { const st = parseMins_(s.time); return String(s.day || '').toLowerCase() === L.day && st != null && L.mins >= st - 30 && L.mins <= st + 120; });
+}
+function nextOpen_(b, now) {
+  const L = localNow_(b, now), di = DAYNAMES_.indexOf(L.day); let best = null;
+  campusServices_(b).forEach(s => {
+    const si = DAYNAMES_.indexOf(String(s.day || '').toLowerCase()), st = parseMins_(s.time); if (si < 0 || st == null) return;
+    let wait = ((si - di + 7) % 7) * 1440 + (st - 30) - L.mins; if (wait < 0) wait += 7 * 1440;
+    if (!best || wait < best.wait) best = { wait, name: s.name, day: s.day, time: s.time };
+  });
+  return best ? { name: best.name, day: best.day, time: best.time } : null;
+}
+function rate_(key, max, secs) {
+  const ck = CacheService.getScriptCache(), n = (+ck.get(key) || 0) + 1; ck.put(key, String(n), secs);
+  if (n > max) throw fail_('slow_down', 'Too many requests. Please wait a moment and try again.');
+}
+function doorBranch_(p) { // the door code finds the campus; wrong guesses are slowed down
+  const ck = CacheService.getScriptCache(), dev = 'wf:' + clean_(p.device || 'anon', 40);
+  if ((+ck.get(dev) || 0) >= 10 || (+ck.get('wf:all') || 0) >= 400) throw fail_('locked', 'Too many wrong codes. Please wait a few minutes and try again.');
+  const code = String(p.code || '').trim(), b = /^\d{4}$/.test(code) && tbl_('Branches').all().find(x => x.selfCode === code);
+  if (!b) { ck.put(dev, String((+ck.get(dev) || 0) + 1), 300); ck.put('wf:all', String((+ck.get('wf:all') || 0) + 1), 600); throw fail_('bad_code', 'That code is not right.'); }
+  return b;
+}
+function ensureSelfCodes_() {
+  const B = tbl_('Branches'); if (B.all().every(b => b.selfCode && b.geo && b.tz)) return false;
+  return withLock_(() => {
+    const rs = B.all(), used = new Set(rs.map(b => b.selfCode).filter(Boolean));
+    rs.forEach(b => {
+      let ch = false;
+      if (!b.selfCode) { let c; do { c = String(1000 + Math.floor(Math.random() * 9000)); } while (used.has(c)); used.add(c); b.selfCode = c; ch = true; }
+      if (!b.geo) { b.geo = 'yes'; ch = true; } if (!b.tz) { b.tz = 'Africa/Lagos'; ch = true; }
+      if (ch) B.set(b);
+    });
+    return true;
+  });
+}
+function saveBranch_(p) {
+  const it = Object.assign({}, p.item || {}), all = tbl_('Branches').all();
+  if ('selfCode' in it && String(it.selfCode) !== '') {
+    if (!/^\d{4}$/.test(String(it.selfCode))) throw fail_('bad_code', 'The door code must be 4 digits.');
+    if (all.some(b => b.selfCode === String(it.selfCode) && b.id !== it.id)) throw fail_('code_taken', 'Another campus already uses that code.');
+  }
+  if (it.tz) { try { Utilities.formatDate(new Date(), String(it.tz), 'yyyy'); } catch (e) { throw fail_('bad_tz', 'That time zone is not recognised.'); } }
+  const r = saveSimple_('Branches', ['name', 'location', 'selfCode', 'lat', 'lng', 'geo', 'tz'], 'b', it);
+  ensureSelfCodes_(); // a new campus gets its own door code straight away
+  return r;
+}
+function ageOfDob_(dob, today) {
+  const m = String(dob || '').match(/^(\d{4})-(\d{2})-(\d{2})/), n = String(today || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m || !n) return '';
+  let a = +n[1] - +m[1]; if (+n[2] < +m[2] || (+n[2] === +m[2] && +n[3] < +m[3])) a--; return a;
+}
+const validDob_ = s => {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return false;
+  const y = +m[1], d = new Date(y, +m[2] - 1, +m[3]), ny = nowDate_().getFullYear();
+  return d.getFullYear() === y && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && y >= ny - 25 && y <= ny - 4;
+};
+const validPhone_ = s => { const d = String(s || '').replace(/\D/g, ''); return d.length >= 7 && d.length <= 15; };
+const missing_ = t => ['dob', 'guardianName', 'guardianPhone'].filter(k => !String(t[k] || '').trim());
+const pickupCode_ = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+function distM_(a, b, c, d) {
+  const R = 6371000, rad = x => x * Math.PI / 180, dl = rad(c - a), dn = rad(d - b);
+  const h = Math.sin(dl / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h));
+}
+function geoEval_(b, g) { // 'off' = no check for this campus, 'none' = no location from the phone, 'ok' / 'far'
+  if (b.geo === 'no' || !b.lat || !b.lng) return 'off';
+  if (!g || isNaN(+g.lat) || isNaN(+g.lng)) return 'none';
+  return distM_(+b.lat, +b.lng, +g.lat, +g.lng) <= GEO_RADIUS_M + Math.min(+g.acc || 0, 100) ? 'ok' : 'far';
+}
+function addPending_(rec) {
+  return withLock_(() => {
+    const S = tbl_('SelfPending'), all = S.all();
+    const dup = all.find(x => (rec.opId && x.opId === rec.opId) || (rec.kind === 'checkin' && x.status === 'pending' && x.teenId === rec.teenId && x.serviceId === rec.serviceId && x.date === rec.date));
+    if (dup) return dup;
+    const r = Object.assign({ id: newId_('sp'), status: 'pending' }, rec); S.add(r); return r;
+  });
+}
+function selfRoute_(p) {
+  const f = { selfInfo: selfInfo_, selfSearch: selfSearch_, selfCheckIn: selfCheckIn_, selfNew: selfNew_, selfComplete: selfComplete_ }[p.action];
+  return f(p);
+}
+function selfInfo_(p) {
+  const b = doorBranch_(p), now = nowDate_(), open = openServices_(b, now);
+  return { campus: { name: b.name }, geo: b.geo !== 'no' && !!(b.lat && b.lng),
+    services: open.map(s => ({ id: s.id, name: s.name, day: s.day, time: s.time })), next: open.length ? null : nextOpen_(b, now) };
+}
+function selfSearch_(p) { // 3+ letters, at most 5 matches, only name + date of birth (+ age)
+  const b = doorBranch_(p); rate_('rs:' + b.id, 300, 60);
+  const q = String(p.q || '').toLowerCase().replace(/\s+/g, ' ').trim(); if (q.replace(/ /g, '').length < 3) return { results: [] };
+  const words = q.split(' '), L = localNow_(b, nowDate_());
+  const hits = tbl_('Teenagers').all().filter(t => t.status !== 'archived' && words.every(w => t.fullName.toLowerCase().indexOf(w) >= 0)).sort((a, c) => a.fullName.localeCompare(c.fullName));
+  return { more: hits.length > 5, results: hits.slice(0, 5).map(t => ({ id: t.id, name: t.fullName, dob: t.dob || '', age: ageOfDob_(t.dob, L.date) || t.age || '' })) };
+}
+function selfCheckIn_(p) {
+  const b = doorBranch_(p); rate_('sc:' + b.id, 400, 60);
+  const now = nowDate_(), L = localNow_(b, now), svc = openServices_(b, now).find(s => s.id === p.serviceId);
+  if (!svc) throw fail_('closed', 'Check-in is not open for that service right now.');
+  const t = tbl_('Teenagers').all().find(x => x.id === p.teenId && x.status !== 'archived'); if (!t) throw fail_('no_teen', 'We could not find that name.');
+  const code = /^\d{4}$/.test(p.guardianCode || '') ? p.guardianCode : pickupCode_(), g = geoEval_(b, p.geo), opId = String(p.opId || ('self_' + newId_('o')));
+  const base = { campus: b.name, service: svc.name, name: t.fullName, missing: missing_(t) };
+  if (g === 'ok' || g === 'off') {
+    try { const r = checkIn_({ opId, teenId: t.id, branchId: b.id, serviceId: svc.id, date: L.date, guardianCode: code, by: 'self' }, 'team'); return Object.assign({ status: 'in', code: r.record.guardianCode }, base); }
+    catch (e) { if (e.code === 'duplicate') return Object.assign({ status: 'already' }, base); throw e; }
+  }
+  if (tbl_('Attendance').all().some(r => r.teenId === t.id && r.serviceId === svc.id && r.date === L.date && r.status !== 'void')) return Object.assign({ status: 'already' }, base);
+  const rec = addPending_({ kind: 'checkin', teenId: t.id, teenName: t.fullName, branchId: b.id, serviceId: svc.id, date: L.date, at: now.toISOString(), guardianCode: code, geo: g, payload: '', by: '', opId });
+  return Object.assign({ status: 'pending', code: rec.guardianCode, reason: g }, base);
+}
+function selfNew_(p) { // a new teen always waits for an usher's approval
+  const b = doorBranch_(p); rate_('sn:' + b.id, 60, 60);
+  const now = nowDate_(), L = localNow_(b, now), svc = openServices_(b, now).find(s => s.id === p.serviceId);
+  if (!svc) throw fail_('closed', 'Check-in is not open for that service right now.');
+  const f = p.teen || {}, name = clean_(f.fullName, 80), gender = f.gender === 'Male' || f.gender === 'Female' ? f.gender : '', dobOk = validDob_(f.dob), ageOk = +f.age >= 4 && +f.age <= 30;
+  if (name.length < 3 || !gender || !validPhone_(f.phone) || !(dobOk || ageOk)) throw fail_('missing_field', 'Please fill in your name, gender, phone, and date of birth or age.');
+  const teen = { fullName: name, gender, age: dobOk ? '' : String(Math.round(+f.age)), dob: dobOk ? f.dob : '', phone: clean_(f.phone, 20), guardianName: clean_(f.guardianName, 80),
+    guardianPhone: validPhone_(f.guardianPhone) ? clean_(f.guardianPhone, 20) : '', homeBranchId: b.id, firstTimer: f.firstTimer === 'no' ? 'no' : 'yes' };
+  teen.selfEntered = ['dob', 'guardianName', 'guardianPhone'].filter(k => teen[k]).join(',');
+  const code = /^\d{4}$/.test(p.guardianCode || '') ? p.guardianCode : pickupCode_();
+  const rec = addPending_({ kind: 'new', teenId: '', teenName: name, branchId: b.id, serviceId: svc.id, date: L.date, at: now.toISOString(), guardianCode: code, geo: 'new', payload: JSON.stringify(teen), by: '', opId: String(p.opId || ('self_' + newId_('o'))) });
+  return { status: 'pending', code: rec.guardianCode, campus: b.name, service: svc.name, name };
+}
+function selfComplete_(p) { // after checking in, a teen may add the details that are missing; blanks only, never overwriting
+  const b = doorBranch_(p), L = localNow_(b, nowDate_());
+  return withLock_(() => {
+    const T = tbl_('Teenagers'), t = T.all().find(x => x.id === p.teenId && x.status !== 'archived'); if (!t) throw fail_('no_teen', 'We could not find that name.');
+    const here = tbl_('Attendance').all().some(r => r.teenId === t.id && r.branchId === b.id && r.date === L.date && r.status !== 'void') || tbl_('SelfPending').all().some(r => r.teenId === t.id && r.branchId === b.id && r.date === L.date);
+    if (!here) throw fail_('not_in', 'Please check in first.');
+    const f = p.fields || {}, added = [];
+    if (!t.dob && validDob_(f.dob)) { t.dob = f.dob; added.push('dob'); }
+    if (!t.guardianName && clean_(f.guardianName, 80).length >= 2) { t.guardianName = clean_(f.guardianName, 80); added.push('guardianName'); }
+    if (!t.guardianPhone && validPhone_(f.guardianPhone)) { t.guardianPhone = clean_(f.guardianPhone, 20); added.push('guardianPhone'); }
+    if (added.length) { t.selfEntered = [...new Set(String(t.selfEntered || '').split(',').filter(Boolean).concat(added))].join(','); T.set(t); }
+    return { added };
+  });
+}
+function selfPending_() {
+  try { const cut = new Date(nowDate_().getTime() - 3 * 864e5).toISOString().slice(0, 10); return tbl_('SelfPending').all().filter(r => r.status === 'pending' && r.date >= cut).map(strip_); } catch (e) { return []; }
+}
+function decideSelf_(p) { // an usher approves or rejects a waiting self check-in
+  const r = tbl_('SelfPending').all().find(x => x.id === p.id); if (!r) throw fail_('not_found', 'That request was not found.');
+  if (r.status !== 'pending') return { status: r.status };
+  let teenId = r.teenId;
+  if (p.ok) {
+    if (r.kind === 'new') teenId = addTeen_({ teen: JSON.parse(r.payload || '{}'), opId: 'pn_' + r.id }, 'team').teen.id;
+    try { checkIn_({ opId: 'pc_' + r.id, teenId, branchId: r.branchId, serviceId: r.serviceId, date: r.date, guardianCode: r.guardianCode, by: 'self' }, 'team'); } catch (e) { if (e.code !== 'duplicate') throw e; }
+  }
+  return withLock_(() => {
+    const S = tbl_('SelfPending'), x = S.all().find(y => y.id === p.id);
+    if (x.status === 'pending') { x.status = p.ok ? 'approved' : 'rejected'; x.by = clean_(p.by, 40); x.teenId = teenId; S.set(x); }
+    return { status: x.status };
+  });
+}
+function fillBlanks_(p) { // an usher completes missing details at check-in; blanks only
+  return withLock_(() => {
+    const T = tbl_('Teenagers'), t = T.all().find(x => x.id === p.teenId); if (!t) throw fail_('no_teen', 'Teen not found');
+    const f = p.fields || {}; let n = 0;
+    if (!t.dob && validDob_(f.dob)) { t.dob = f.dob; n++; }
+    if (!t.guardianName && clean_(f.guardianName, 80).length >= 2) { t.guardianName = clean_(f.guardianName, 80); n++; }
+    if (!t.guardianPhone && validPhone_(f.guardianPhone)) { t.guardianPhone = clean_(f.guardianPhone, 20); n++; }
+    if (n) T.set(t);
+    return { teen: pubTeen_(t, 'team'), filled: n };
   });
 }

@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ad3229">
 <link rel="manifest" href="manifest.json">
+<script src="qr.js"></script>
 <link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <title>Celebteens PH CheckIn App</title>
 <meta name="description" content="Fast check-in and check-out for Celebteens PH. Track attendance, records and who is missing.">
@@ -218,10 +219,18 @@ nav button{font-size:11px}nav button span{white-space:nowrap}
 .sub2 .chev{width:7px;height:7px;margin:-3px 0 0 6px;display:inline-block;vertical-align:middle}.sub2 .chev.up{margin-top:3px}
 .sub2 button.on .chev{border-color:#fff}.hint{margin:6px 4px 0;font-size:13px}
 header{background:linear-gradient(180deg,#fbeeec,#faf0ee)}
+.info{font-style:normal;color:#6d4fc2;font-weight:600}
+.selftag{font-style:normal;background:var(--sky);color:#2f5fb8;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:700}
+.infobox{background:#f1edfb;border:1px solid #cbbcf0;color:#4c3a8a;border-radius:14px;padding:10px 12px;margin:8px 0;text-align:left;font-size:14px;font-weight:600}
+.infobox .ib-h{display:flex;justify-content:space-between;align-items:center;gap:8px}.infobox input{margin:8px 0 0}.infobox .btn{margin-top:8px}
+.selfbar{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;border:1px solid var(--line);background:var(--sky);border-radius:16px;padding:0 14px;margin:0 0 10px;font:inherit;font-weight:600;color:var(--ink)}
+.selfbar.hot{background:#fef3c7;border-color:#f59e0b;color:#92400e}.selfbar b{font-size:14px}
+.chip.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+img.xmas{border-radius:0!important;object-fit:contain}
 </style></head><body>
 
 <div id="login" class="login" hidden>
-  <img src="logo.png" alt="Celebteens" width="96" height="96">
+  <img src="logo.png" data-logo alt="Celebteens" width="96" height="96">
   <h1>Celebteens PH CheckIn App</h1>
   <p class="muted" id="lmsg">Enter the team access code.</p>
   <div class="pw"><input id="l-code" type="password" placeholder="Team access code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="eye" data-eye="l-code" aria-label="Show code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
@@ -231,13 +240,14 @@ header{background:linear-gradient(180deg,#fbeeec,#faf0ee)}
 </div>
 
 <div id="app" hidden>
-  <header><div class="brand"><img src="logo.png" alt="" width="40" height="40"><div class="hello"><span id="greet">Hello 👋</span><b>Check In</b></div></div><span id="sync" class="pill saved">● Saved</span></header>
+  <header><div class="brand"><img src="logo.png" data-logo alt="" width="40" height="40"><div class="hello"><span id="greet">Hello 👋</span><b>Check In</b></div></div><span id="sync" class="pill saved">● Saved</span></header>
   <div class="wrap">
     <main id="checkin">
       <div class="when"><button type="button" id="date-btn" class="datebtn"></button><button type="button" id="time-btn" class="timebtn"></button></div>
       <div id="whenbar" class="whenbar" hidden></div>
       <div><select id="branch"></select><select id="service"></select></div>
       <div class="seg"><button id="t-in" class="on">Check In (<span id="cnt-in">0</span>)</button><button id="t-out">Check Out (<span id="cnt">0</span>)</button></div>
+      <div id="selfbar"></div>
       <div id="sub" class="fut sub2"></div>
       <div class="srch"><input id="q" type="search" placeholder="Search name…" autocomplete="off"><button type="button" id="rep" class="roundbtn" aria-label="Today's report" title="Today's report" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg></button></div>
       <div id="list"></div>
@@ -259,12 +269,13 @@ header{background:linear-gradient(180deg,#fbeeec,#faf0ee)}
 <div id="toast" class="toast" hidden></div>
 
 <script type="module">
-import { createStore, todayStr, ageOf, svcAt, HOME } from './store.js';
+import { createStore, todayStr, ageOf, svcAt, HOME, needInfo } from './store.js';
 import { APPS_SCRIPT_URL } from './config.js';
 import { initRecords } from './records.js';
 import { initDashboard } from './dashboard.js';
 import { initFollowup } from './followup.js';
 import { initSettings } from './settings.js';
+import { applyLogos, greetingFor } from './season.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -382,9 +393,10 @@ $('#time-btn').onclick = timeSheet;
 $('#whenbar').onclick = e => { const w = e.target.closest('button')?.dataset.w; if (w === 'today') setViewDate(today); else if (w === 'reset') { timeOv = null; updateWhen(); } };
 setInterval(() => { if (!document.hidden) updateWhen(); }, 15000);
 
-function greet() { // "Good morning, Chidi 👋" (the name entered at login)
-  const h = new Date().getHours(), n = String(store.auth.usher || '').trim().split(/\s+/)[0];
-  const t = `${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}${n ? ', ' + n : ''} 👋`, el = $('#greet'); if (el && el.textContent !== t) el.textContent = t;
+function greet() { // "Good morning, Chidi 👋" (the name entered at login); Merry Christmas / Happy New Year on those days
+  const n = String(store.auth.usher || '').trim().split(/\s+/)[0], t = greetingFor(n), el = $('#greet');
+  if (el && el.textContent !== t) el.textContent = t;
+  applyLogos(); // Christmas logo from 1 Dec to 15 Jan, then back to the normal one by itself
 }
 function render() {
   const d = todayStr();
@@ -400,6 +412,8 @@ function render() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), hit = n => words.every(w => n.toLowerCase().includes(w));
   $('#cnt-in').textContent = att.length; $('#cnt').textContent = att.length - open.length; // Check In = everyone checked in; Check Out = how many have left
   $('#rep').hidden = V.role !== 'admin'; // today's report icon: admins only
+  const selfIn = att.filter(r => r.checkedInBy === 'self').length, waitN = selfWaiting().length; // the live count of self check-ins
+  setH('#selfbar', selfIn || waitN ? `<button class="selfbar${waitN ? ' hot' : ''}" type="button"><span>📲 ${selfIn} checked in themselves</span><b>${waitN ? waitN + ' waiting ›' : '›'}</b></button>` : '');
   const campus = id => V.branches.find(b => b.id === id)?.name || '';
   // two teens with the same name get a small tag (birthday, else guardian, else phone ending) so they can be told apart
   const normN = s => String(s).toLowerCase().replace(/\s+/g, ' ').trim(), dupN = new Map();
@@ -412,13 +426,14 @@ function render() {
     return t.phone ? 'phone …' + String(t.phone).replace(/\D/g, '').slice(-4) : '';
   };
   const med = t => (t.medicalNotes || t.hasMedical) ? ` · <em class="med">⚠ ${V.role === 'admin' && t.medicalNotes ? esc(String(t.medicalNotes).slice(0, 26)) : 'Medical note'}</em>` : '';
-  const tg = a => { const t = tm.get(a.teenId) || { fullName: '' }, x = tagOf(t); return (x ? ` · <em class="tag">${esc(x)}</em>` : '') + med(t); };
+  const infoChip = t => t.id && needInfo(t).length ? ' · <em class="info">ⓘ Info needed</em>' : '';
+  const tg = a => { const t = tm.get(a.teenId) || { fullName: '' }, x = tagOf(t); return (x ? ` · <em class="tag">${esc(x)}</em>` : '') + med(t) + infoChip(t) + (a.checkedInBy === 'self' ? ' · <em class="selftag">self</em>' : ''); };
   const bar = (cancel, go, label, k) => `<div class="bar sticky"><button class="btn" data-do="${cancel}">Cancel</button><button class="btn primary" data-do="${go}" ${k ? '' : 'disabled'}>${label} (${k})</button></div>`;
   const selrow = (k, all) => `<div class="selrow"><span class="muted">${k} selected</span><button class="chip" data-do="${all}">Select all</button></div>`;
   if (mode === 'in') {
     const selOn = sel.in !== null, k = selOn ? sel.in.size : 0;
     const row = t => {
-      const a = byTeen.get(t.id), sub = esc([ageOf(t) || '', t.gender, campus(t.homeBranchId)].filter(Boolean).join(' · ')) + (tagOf(t) ? ` · <em class="tag">${esc(tagOf(t))}</em>` : '') + med(t);
+      const a = byTeen.get(t.id), sub = esc([ageOf(t) || '', t.gender, campus(t.homeBranchId)].filter(Boolean).join(' · ')) + (tagOf(t) ? ` · <em class="tag">${esc(tagOf(t))}</em>` : '') + med(t) + infoChip(t);
       const lab = a ? (a.branchId !== ctx.branchId ? 'At ' + (campus(a.branchId) || 'other branch') : a.checkOut ? 'Out' : '✓ In')
         : selOn ? `<span class="ck ${sel.in.has(t.id) ? 'on' : ''}"></span>` : 'Check in';
       return `<button class="row ${a ? 'done' : ''}" data-t="${esc(t.id)}" ${a ? 'disabled' : ''}><span><b>${esc(t.fullName)}</b><small>${sub}</small></span><i>${lab}</i></button>`;
@@ -557,9 +572,47 @@ function medBox(t) {
   if (!t || !(t.medicalNotes || t.hasMedical)) return '';
   return `<div class="alertbox">⚠ ${V.role === 'admin' && t.medicalNotes ? esc(t.medicalNotes) : 'Medical note on file. Ask a leader before giving food or drink.'}</div>`;
 }
+// a teen with an empty date of birth / guardian name / guardian phone: ushers can fill the blanks right in the check-in window
+function infoBox(t) {
+  const miss = t && t.id && !String(t.id).startsWith('tmp_') ? ['dob', 'guardianName', 'guardianPhone'].filter(k => !String(t[k] || '').trim()) : [];
+  if (!miss.length) return '';
+  const lab = { dob: 'date of birth', guardianName: 'guardian name', guardianPhone: 'guardian phone' };
+  return `<div class="infobox"><div class="ib-h"><span>ⓘ Missing: ${miss.map(k => lab[k]).join(', ')}</span><button class="mini" id="ci-complete" type="button">Complete now</button></div>
+    <div id="ci-form" hidden>${miss.includes('dob') ? '<input id="ci-dob" type="date" aria-label="Date of birth">' : ''}${miss.includes('guardianName') ? '<input id="ci-gn" placeholder="Guardian name">' : ''}${miss.includes('guardianPhone') ? '<input id="ci-gp" type="tel" placeholder="Guardian phone">' : ''}<button class="btn primary" id="ci-save" type="button" data-id="${esc(t.id)}">Save</button></div></div>`;
+}
+function wireInfoBox() {
+  const cc = $('#ci-complete'); if (!cc) return;
+  cc.onclick = () => { $('#ci-form').hidden = !$('#ci-form').hidden; };
+  $('#ci-save').onclick = () => {
+    const f = {}; if ($('#ci-dob')) f.dob = $('#ci-dob').value; if ($('#ci-gn')) f.guardianName = $('#ci-gn').value.trim(); if ($('#ci-gp')) f.guardianPhone = $('#ci-gp').value.trim();
+    if (!Object.values(f).some(Boolean)) return toast('Type at least one detail first', 'err');
+    store.fillBlanks({ teenId: $('#ci-save').dataset.id, fields: f });
+    $('#ci-form').hidden = true; cc.closest('.ib-h').innerHTML = '<span>✓ Details saved</span>';
+  };
+}
+// self check-ins waiting for an usher (the self.html page): approve or reject
+function selfWaiting() { return (V.selfPending || []).filter(p => p.branchId === ctx.branchId && p.serviceId === ctx.serviceId && p.date === viewDate); }
+function selfSheet() {
+  const w = selfWaiting(), selfIn = V.attendance.filter(r => r.checkedInBy === 'self' && r.branchId === ctx.branchId && r.serviceId === ctx.serviceId && r.date === viewDate && r.status !== 'void').length;
+  const item = p => {
+    let d = {}; try { d = JSON.parse(p.payload || '{}'); } catch {}
+    const sub = p.kind === 'new' ? ['New teen', d.gender, d.dob ? d.dob + ' (' + (ageOf(d) || '') + ')' : d.age ? d.age + ' yrs' : '', d.phone, d.guardianName ? 'Guardian ' + d.guardianName + (d.guardianPhone ? ' ' + d.guardianPhone : '') : ''].filter(Boolean).join(' · ')
+      : p.geo === 'far' ? 'Phone location is not at the campus' : 'Phone location was not shared';
+    return `<div class="vcard"><div class="vh"><b>${esc(p.teenName)}</b></div><div class="vs">${esc(sub)}</div><div class="two"><button class="btn primary" data-dec="${esc(p.id)}" data-ok="1" style="margin:0">Approve</button><button class="btn" data-dec="${esc(p.id)}" data-ok="0" style="margin:0">Reject</button></div></div>`;
+  };
+  sheet(`<div class="left"><div class="hd"><h2>Self check-ins</h2><button class="x" id="sf-x" aria-label="Close">✕</button></div>
+    <p class="muted" style="margin:0 0 8px">${selfIn} checked in themselves · ${w.length} waiting for you</p>${w.length ? w.map(item).join('') : '<p class="muted">Nobody is waiting. 🎉</p>'}<button class="btn ghost" id="sf-c">Close</button></div>`);
+  $('#sf-x').onclick = closeSheet; $('#sf-c').onclick = closeSheet;
+  document.querySelectorAll('[data-dec]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await store.read('decideSelf', { id: b.dataset.dec, ok: b.dataset.ok === '1', by: store.auth.usher || '' }); await store.refresh(true); toast(b.dataset.ok === '1' ? 'Approved. They are on the list.' : 'Rejected'); selfSheet(); }
+    catch (e) { toast(e.message, 'err'); b.disabled = false; }
+  });
+}
+$('#selfbar').onclick = e => { if (e.target.closest('button')) selfSheet(); };
 function checkInNotes(teen) {
   if (!teen) return '';
-  let h = medBox(teen);
+  let h = medBox(teen) + infoBox(teen);
   if (teen.id && viewDate === today) {
     const i = followup.info(teen.id);
     if (i && i.missed >= 3 && i.last) h += `<div class="celebox">🎉 Welcome back! Last seen ${esc(shortDate(i.last))}.</div>`;
@@ -577,7 +630,7 @@ function checkInTeen(name, ref, phone, teen) {
     <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${d}?text=${encodeURIComponent(msg)}">Share via WhatsApp</a>
     <a class="btn" href="sms:${d ? '+' + d : ''}?&body=${encodeURIComponent(msg)}">Share via SMS</a>
     <button class="btn ghost" id="undo">Undo check-in</button><button class="btn primary" id="done">Done</button>`);
-  $('#done').onclick = closeSheet;
+  $('#done').onclick = closeSheet; wireInfoBox();
   $('#undo').onclick = () => { store.undoCheckIn({ id: 'tmp_' + r.opId, opId: r.opId }); closeSheet(); toast('Check-in undone'); };
 }
 

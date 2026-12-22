@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ad3229">
+<meta name="robots" content="noindex">
+<title>Celebteens self check-in</title>
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+@font-face{font-family:Inter;src:url(inter.woff2) format('woff2');font-weight:100 900;font-display:swap}
+:root{--bg:#f8f6f5;--ink:#1c1917;--mut:#78716c;--pri:#ad3229;--tint:#fbeeec;--line:#e7e2e0;--ok:#15803d;--sky:#e9f0fd}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:16px/1.4 Inter,system-ui,sans-serif;background:linear-gradient(180deg,#fbeeec 0,var(--bg) 240px) no-repeat,var(--bg);color:var(--ink);padding:0 14px calc(40px + env(safe-area-inset-bottom));-webkit-font-smoothing:antialiased}
+header{display:flex;align-items:center;gap:12px;padding:calc(14px + env(safe-area-inset-top)) 0 10px}
+header img{width:44px;height:44px;border-radius:50%}header div{display:flex;flex-direction:column;line-height:1.2}header b{font-size:17px}header span{font-size:13px;color:var(--mut);font-weight:600}
+main{max-width:520px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:24px;padding:20px 18px;margin:0 0 14px;box-shadow:0 2px 12px rgba(28,25,23,.05)}
+.card.center{text-align:center}
+h1{font-size:24px;margin:0 0 6px}h2{font-size:19px;margin:0 0 4px}p{margin:6px 0}.muted{color:var(--mut)}small{display:block;color:var(--mut);font-size:13px;font-weight:500}
+input,select{width:100%;min-height:54px;font:inherit;font-size:17px;padding:0 14px;border:1.5px solid var(--line);border-radius:16px;background:#fff;margin:10px 0 0}
+input:focus{outline:none;border-color:var(--pri);box-shadow:0 0 0 3px rgba(173,50,41,.18)}
+input.big{text-align:center;font-size:36px;letter-spacing:14px;padding-left:14px;font-weight:800}
+label{display:block;margin-top:12px;font-size:14px;font-weight:600;color:var(--mut)}label input{margin-top:6px;color:var(--ink)}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:56px;border-radius:18px;border:1.5px solid var(--line);background:#fff;font:inherit;font-size:17px;font-weight:700;margin-top:12px;color:var(--ink);text-decoration:none;cursor:pointer}
+.btn.primary{background:var(--pri);border-color:var(--pri);color:#fff;box-shadow:0 4px 12px rgba(173,50,41,.25)}.btn.wa{background:#25d366;border-color:#25d366;color:#fff}.btn:disabled{opacity:.55}
+.opt,.res{display:block;width:100%;text-align:left;min-height:64px;border:1.5px solid var(--line);background:#fff;border-radius:18px;padding:10px 16px;margin-top:10px;font:inherit;color:var(--ink);cursor:pointer}
+.opt b,.res b{font-size:17px}.res:active,.opt:active{background:var(--tint)}
+.err{color:#b42318;font-weight:600;min-height:20px}.note{background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:14px;padding:10px 12px;margin:10px 0;font-weight:600;text-align:left}
+.crumb{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--mut);font-weight:600;margin-bottom:10px}.link{border:0;background:none;color:var(--pri);font:inherit;font-weight:700;padding:0}
+.who{background:var(--tint);border-radius:16px;padding:12px 14px;margin:10px 0;text-align:left}.who b{font-size:20px}
+.tick{width:84px;height:84px;margin:0 auto 8px;border-radius:50%;background:var(--ok);color:#fff;font-size:48px;display:grid;place-items:center}.wait .tick{background:#d97706}
+.pick{background:var(--sky);border-radius:18px;padding:14px;margin:12px 0}.pick b{display:block;font-size:64px;letter-spacing:10px;padding-left:10px;line-height:1.1}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.seg button{min-height:52px;border:1.5px solid var(--line);background:#fff;border-radius:14px;font:inherit;font-weight:700;font-size:16px}.seg button.on{background:var(--pri);border-color:var(--pri);color:#fff}
+.foot{text-align:center;color:var(--mut);font-size:13px;margin-top:6px}
+header img.xmas{border-radius:0}
+</style></head><body>
+<header><img src="logo.png" data-logo alt="" width="44" height="44"><div><b>Celebteens</b><span>Self check-in</span></div></header>
+<main id="app"></main>
+<noscript><p style="padding:20px">Please turn on JavaScript to check in.</p></noscript>
+<script type="module">
+import { APPS_SCRIPT_URL } from './config.js';
+import { applyLogos } from './season.js';
+applyLogos();
+const $ = s => document.querySelector(s), app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
+const code4 = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0'); // pickup code, made on the phone so it still shows offline
+const dev = (() => { try { let d = localStorage.getItem('self.dev'); if (!d) { d = uid(); localStorage.setItem('self.dev', d); } return d; } catch { return 'anon'; } })();
+const st = { code: '', info: null, svc: null };
+const fmtDob = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+const dobLine = x => x.dob ? fmtDob(x.dob) + (x.age !== '' && x.age != null ? ` (${x.age})` : '') : x.age ? `Age ${x.age}` : 'No birthday on file';
+
+/* ---------- talking to the server (the door code is the only key) ---------- */
+async function api(action, body = {}) {
+  let r;
+  try { r = await fetch(APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, device: dev, ...body }) }); r = await r.json(); }
+  catch { throw Object.assign(new Error('No signal'), { code: 'network' }); }
+  if (!r.ok) throw Object.assign(new Error(r.message || 'Something went wrong'), { code: r.error });
+  return r.data;
+}
+// offline-friendly: a check-in made without signal is kept on the phone and sent when the signal returns
+const Q = 'self.q', qget = () => { try { return JSON.parse(localStorage.getItem(Q) || '[]'); } catch { return []; } }, qset = v => { try { localStorage.setItem(Q, JSON.stringify(v)); } catch {} };
+async function send(action, body) {
+  try { return await api(action, body); }
+  catch (e) { if (e.code === 'network') { qset([...qget(), { action, body: { ...body, device: dev } }]); return { queued: true }; } throw e; }
+}
+async function flush() {
+  const q = qget(); if (!q.length || !navigator.onLine) return; const rest = [];
+  for (const it of q) { try { await api(it.action, it.body); } catch (e) { if (e.code === 'network') rest.push(it); } }
+  qset(rest);
+}
+addEventListener('online', flush); flush();
+const getGeo = () => new Promise(res => {
+  if (!st.info || !st.info.geo || !navigator.geolocation) return res(null);
+  navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => res(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 });
+});
+const view = h => { app.innerHTML = h; scrollTo(0, 0); };
+
+/* ---------- 1. door code ---------- */
+function screenCode(msg = '') {
+  view(`<div class="card"><h1>Welcome 👋</h1><p class="muted">Enter the 4-digit door code from the poster at the entrance.</p>
+    <input id="code" class="big" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Door code"><p class="err" id="msg">${esc(msg)}</p>
+    <button class="btn primary" id="go">Continue</button></div><p class="foot">Check-out is always with an usher.</p>`);
+  const go = async () => {
+    const code = $('#code').value.trim(); if (!/^\d{4}$/.test(code)) return void ($('#msg').textContent = 'Please enter the 4 digits.');
+    $('#go').disabled = true; $('#msg').textContent = '';
+    try { st.code = code; st.info = await api('selfInfo', { code }); screenServices(); }
+    catch (e) { $('#msg').textContent = e.code === 'network' ? 'No signal. Please try again.' : e.message; $('#go').disabled = false; }
+  };
+  $('#go').onclick = go; $('#code').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#code').focus();
+}
+
+/* ---------- 2. which service ---------- */
+function screenServices() {
+  const i = st.info;
+  if (!i.services.length) {
+    const n = i.next;
+    view(`<div class="card"><h1>${esc(i.campus.name)}</h1><div class="note">Check-in is not open right now.</div>
+      <p class="muted">${n ? `It opens 30 minutes before ${esc(n.name)} (${esc(n.day)} ${esc(n.time)}) and closes 2 hours after the service starts.` : 'No services are set up for this campus yet.'}</p><button class="btn" id="back">Try another code</button></div>`);
+    return void ($('#back').onclick = () => screenCode());
+  }
+  view(`<div class="card"><h1>${esc(i.campus.name)}</h1><p class="muted">Which service are you here for?</p>
+    ${i.services.map(s => `<button class="opt" data-s="${esc(s.id)}"><b>${esc(s.name)}</b><small>${esc(s.day)} ${esc(s.time)}</small></button>`).join('')}</div>`);
+  document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { st.svc = i.services.find(s => s.id === b.dataset.s); screenFind(); });
+}
+
+/* ---------- 3. find your name (3+ letters; name, date of birth and age only) ---------- */
+function screenFind() {
+  view(`<div class="card"><div class="crumb"><span>${esc(st.info.campus.name)} · ${esc(st.svc.name)}</span><button class="link" id="chg">Change</button></div><h1>Find your name</h1>
+    <input id="q" placeholder="Type at least 3 letters" autocomplete="off" aria-label="Your name"><div id="res"></div><button class="btn" id="new">I'm new here</button></div>`);
+  let t; $('#chg').onclick = screenServices; $('#new').onclick = screenNew;
+  $('#q').oninput = () => { clearTimeout(t); const q = $('#q').value.trim(); if (q.replace(/\s/g, '').length < 3) return void ($('#res').innerHTML = ''); t = setTimeout(() => search(q), 350); };
+  $('#q').focus();
+}
+async function search(q) {
+  const box = $('#res'); if (!box) return;
+  try {
+    const r = await api('selfSearch', { code: st.code, q });
+    if (!$('#res')) return;
+    box.innerHTML = (r.results.map(x => `<button class="res" data-id="${esc(x.id)}"><b>${esc(x.name)}</b><small>${esc(dobLine(x))}</small></button>`).join('') || '<p class="muted">No match. Try another spelling, or tap “I’m new here”.</p>') + (r.more ? '<p class="muted">More names match. Type more letters.</p>' : '');
+    document.querySelectorAll('.res').forEach(b => b.onclick = () => screenConfirm(r.results.find(x => x.id === b.dataset.id)));
+  } catch (e) { box.innerHTML = `<p class="err">${e.code === 'network' ? 'No signal. Names can only be searched when you are online.' : esc(e.message)}</p>`; }
+}
+
+/* ---------- 4. confirm and check in ---------- */
+function screenConfirm(x) {
+  view(`<div class="card"><h1>Is this you?</h1><div class="who"><b>${esc(x.name)}</b><small>${esc(dobLine(x))}</small></div>
+    ${st.info.geo ? '<p class="muted">We check that you are at church. If your phone asks, tap <b>Allow</b> for location.</p>' : ''}
+    <button class="btn primary" id="yes">Yes, check me in</button><button class="btn" id="no">No, go back</button></div>`);
+  $('#no').onclick = screenFind;
+  $('#yes').onclick = async () => {
+    $('#yes').disabled = true; const geo = await getGeo(), code = code4();
+    try {
+      const r = await send('selfCheckIn', { code: st.code, teenId: x.id, serviceId: st.svc.id, geo, guardianCode: code, opId: uid() });
+      screenDone(r.queued ? { status: 'queued', code, name: x.name, campus: st.info.campus.name } : { ...r, id: x.id });
+    } catch (e) { view(`<div class="card"><h1>Hmm…</h1><p class="err">${esc(e.message)}</p><button class="btn" id="b">Back</button></div>`); $('#b').onclick = screenFind; }
+  };
+}
+
+/* ---------- 5. done: pickup code, then (optionally) the missing details ---------- */
+const LAB = { dob: 'Date of birth', guardianName: "Guardian's name", guardianPhone: "Guardian's phone number" };
+function screenDone(r) {
+  const ok = r.status === 'in' || r.status === 'already';
+  const head = r.status === 'in' ? "You're in! ✓" : r.status === 'already' ? "You're already checked in ✓" : r.status === 'queued' ? 'Saved' : 'Almost there';
+  const why = r.status === 'pending' ? (r.reason === 'new' ? 'New friends are confirmed by an usher.' : r.reason === 'far' ? "Your phone's location did not match the church, so an usher will confirm you." : 'An usher will confirm you.')
+    : r.status === 'queued' ? "You have no signal. We'll finish this when you are back online. Show your code to an usher." : '';
+  const code = r.code ? `<div class="pick">Pickup code<b>${esc(r.code)}</b><small>Give this code to your guardian. They need it to collect you.</small></div>` : '';
+  const wa = r.code ? `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`${r.name || 'I'} checked in at Celebteens ${r.campus || st.info.campus.name}. Pickup code: ${r.code}`)}">Send the code to my guardian</a>` : '';
+  const miss = (r.missing || []).length && r.status !== 'queued' ? `<div class="card" id="mf"><h2>Help us complete your records</h2><p class="muted">Optional, takes 20 seconds.</p>
+    ${r.missing.map(k => `<label>${LAB[k]}<input id="m-${k}" ${k === 'dob' ? 'type="date"' : k === 'guardianPhone' ? 'type="tel"' : 'type="text"'}></label>`).join('')}<button class="btn primary" id="m-save">Save</button></div>` : '';
+  view(`<div class="card center ${ok ? '' : 'wait'}"><div class="tick">${ok ? '✓' : '⏳'}</div><h1>${head}</h1><p>${esc(r.name || '')}</p>${why ? `<div class="note">${esc(why)}</div>` : ''}${code}${wa}</div>${miss}<button class="btn" id="fin">Done</button>`);
+  $('#fin').onclick = screenBye;
+  const sv = $('#m-save');
+  if (sv) sv.onclick = async () => {
+    const fields = {}; r.missing.forEach(k => { const v = ($('#m-' + k).value || '').trim(); if (v) fields[k] = v; });
+    if (!Object.keys(fields).length) return;
+    sv.disabled = true;
+    try { await send('selfComplete', { code: st.code, teenId: r.id, fields }); $('#mf').innerHTML = '<h2>Thank you! ✓</h2><p class="muted">Your details have been added.</p>'; }
+    catch (e) { sv.disabled = false; sv.textContent = 'Could not save. Try again'; }
+  };
+}
+function screenBye() {
+  view(`<div class="card center"><div class="tick">🙌</div><h1>Enjoy the service!</h1><p class="muted">Check-out is with an usher.</p><button class="btn" id="again">Check in another person</button></div>`);
+  $('#again').onclick = screenFind;
+}
+
+/* ---------- I'm new: waits for an usher ---------- */
+function screenNew() {
+  let g = '', ft = 'yes';
+  view(`<div class="card"><div class="crumb"><span>${esc(st.info.campus.name)} · ${esc(st.svc.name)}</span></div><h1>Welcome! 🎉</h1><p class="muted">Tell us about you. An usher will confirm and add you.</p>
+    <input id="n-name" placeholder="Your full name *" autocomplete="off"><div class="seg" id="n-g"><button data-g="Male">Male</button><button data-g="Female">Female</button></div>
+    <label>Date of birth *<input id="n-dob" type="date"></label><input id="n-age" type="number" inputmode="numeric" placeholder="…or your age, if you do not know the date">
+    <input id="n-phone" type="tel" placeholder="Your phone number *"><input id="n-gn" placeholder="Guardian's name"><input id="n-gp" type="tel" placeholder="Guardian's phone number">
+    <label>Is this your first time here?</label><div class="seg" id="n-ft"><button data-f="yes" class="on">Yes</button><button data-f="no">No, I came before</button></div>
+    <p class="err" id="n-err"></p><button class="btn primary" id="n-go">Send</button><button class="btn" id="n-back">Back</button></div>`);
+  $('#n-back').onclick = screenFind;
+  document.querySelectorAll('#n-g button').forEach(b => b.onclick = () => { g = b.dataset.g; document.querySelectorAll('#n-g button').forEach(x => x.classList.toggle('on', x === b)); });
+  document.querySelectorAll('#n-ft button').forEach(b => b.onclick = () => { ft = b.dataset.f; document.querySelectorAll('#n-ft button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#n-go').onclick = async () => {
+    const v = id => $(id).value.trim(), teen = { fullName: v('#n-name'), gender: g, dob: v('#n-dob'), age: v('#n-age'), phone: v('#n-phone'), guardianName: v('#n-gn'), guardianPhone: v('#n-gp'), firstTimer: ft };
+    if (teen.fullName.length < 3 || !g || !teen.phone || (!teen.dob && !teen.age)) return void ($('#n-err').textContent = 'Please fill in your name, gender, phone, and date of birth or age.');
+    $('#n-go').disabled = true; const code = code4();
+    try {
+      const r = await send('selfNew', { code: st.code, serviceId: st.svc.id, teen, guardianCode: code, opId: uid() });
+      screenDone(r.queued ? { status: 'queued', code, name: teen.fullName, campus: st.info.campus.name } : { ...r, reason: 'new', missing: [] });
+    } catch (e) { $('#n-err').textContent = e.message; $('#n-go').disabled = false; }
+  };
+}
+
+screenCode();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body></html>

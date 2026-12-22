@@ -1,5 +1,5 @@
 // dashboard.js — Stage 4: metrics, charts, absentees (full view for Admin; today's totals for the team).
-import { todayStr, ageOf, svcAt } from './store.js';
+import { todayStr, ageOf, svcAt, needInfo } from './store.js';
 
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return todayStr(x); };
 const wk = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return todayStr(x); }; // Monday of that week
@@ -63,6 +63,7 @@ export function initDashboard({ store, getV, esc, toast, unlock, goFollowup }) {
     const mins = rows.filter(r => r.checkIn && r.checkOut).map(r => (Date.parse(r.checkOut) - Date.parse(r.checkIn)) / 6e4).filter(x => x > 0 && x < 720);
     const avgMin = mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null;
     const never = rows.filter(r => r.date < today && !r.checkOut && r.by !== 'import').length;
+    const act = V.teens.filter(t => t.status !== 'archived' && (!f.b || t.homeBranchId === f.b)), incomplete = act.filter(t => needInfo(t).length > 0).length, pct = act.length ? Math.round(100 * (act.length - incomplete) / act.length) : 100; // date of birth + guardian name + guardian phone
 
     const g = { Male: 0, Female: 0, Other: 0 };
     uniq.forEach(t => g[t.gender === 'Male' || t.gender === 'Female' ? t.gender : 'Other']++);
@@ -78,7 +79,7 @@ export function initDashboard({ store, getV, esc, toast, unlock, goFollowup }) {
 
 
     setBody(`<div class="mg">${m(rows.length, 'Total attendance')}${m(nowIn, 'Checked in now')}${m(rows.filter(r => r.checkOut).length, 'Checked out')}${m(newTeens, 'New teens')}
-        ${m(firstTimers, 'First-timers')}${m(sessions ? (rows.length / sessions).toFixed(1) : '–', 'Avg per service')}${m(avgMin == null ? '–' : avgMin + ' min', 'Avg time spent')}${m(never, 'Never checked out')}</div>
+        ${m(firstTimers, 'First-timers')}${m(sessions ? (rows.length / sessions).toFixed(1) : '–', 'Avg per service')}${m(avgMin == null ? '–' : avgMin + ' min', 'Avg time spent')}${m(never, 'Never checked out')}${m(pct + '%', 'Records complete')}${m(incomplete, 'Missing info')}</div>
       <div class="src"><b>Weekly trend</b><div class="vb">${weeks.map(([w, n]) => `<div title="${w}: ${n}">${weeks.length <= 16 ? `<small>${n}</small>` : ''}<i style="height:${Math.max(2, n / wmax * 85)}%"></i></div>`).join('')}</div>
         <div class="axis"><span>${weeks[0]?.[0] || ''}</span><span>${weeks.at(-1)?.[0] || ''}</span></div></div>
       <div class="src"><b>Branch comparison</b>${hb(bc, bmax) || '<p class="muted">No branches yet.</p>'}</div>

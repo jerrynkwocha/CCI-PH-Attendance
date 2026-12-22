@@ -1,5 +1,5 @@
 // records.js — Stage 3: teen list, profile, edit/archive, CSV export, multi-source import.
-import { todayStr, ageOf, svcBranches, HOME } from './store.js';
+import { todayStr, ageOf, svcBranches, HOME, needInfo } from './store.js';
 
 // Import fields. Order matters for auto-mapping (specific headers before generic ones).
 const TF = [
@@ -62,7 +62,7 @@ const gender = v => { const g = String(v).trim().toLowerCase(); return /^(m|male
 export function initRecords({ store, getV, esc, toast, sheet, closeSheet }) {
   const $ = s => document.querySelector(s);
   const isAdmin = () => getV().role === 'admin';
-  const f = { q: '', b: '', g: '', min: '', max: '', arch: false };
+  const f = { q: '', b: '', g: '', min: '', max: '', arch: false, miss: false };
   let built = false, att = null, attAt = 0, src = [], plan = null, accOpen = false;
 
   const bName = id => getV().branches.find(b => b.id === id)?.name || '';
@@ -71,7 +71,7 @@ export function initRecords({ store, getV, esc, toast, sheet, closeSheet }) {
   const filtered = () => {
     const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
     return getV().teens.filter(t => (f.arch || t.status !== 'archived') && (!f.b || (f.b === '__none' ? !t.homeBranchId : t.homeBranchId === f.b)) && (!f.g || t.gender === f.g)
-      && words.every(w => t.fullName.toLowerCase().includes(w))
+      && words.every(w => t.fullName.toLowerCase().includes(w)) && (!f.miss || needInfo(t).length > 0)
       && (f.min === '' || ageOf(t) >= +f.min) && (f.max === '' || ageOf(t) <= +f.max))
       .sort((a, b) => a.fullName.localeCompare(b.fullName));
   };
@@ -81,10 +81,11 @@ export function initRecords({ store, getV, esc, toast, sheet, closeSheet }) {
     $('#records').innerHTML = `<input id="r-q" type="search" placeholder="Search teens…" autocomplete="off">
       <div class="two"><select id="r-b"></select><select id="r-g"><option value="">All genders</option><option>Male</option><option>Female</option></select></div>
       <div class="two"><input id="r-min" type="number" inputmode="numeric" placeholder="Min age"><input id="r-max" type="number" inputmode="numeric" placeholder="Max age"></div>
-      <div id="r-tools"></div><p class="muted" id="r-n"></p><div id="r-list"></div>`;
+      <button class="chip wide" id="r-miss" style="margin:0 0 10px"></button><div id="r-tools"></div><p class="muted" id="r-n"></p><div id="r-list"></div>`;
     $('#r-q').oninput = e => { f.q = e.target.value; list(); };
     $('#r-b').onchange = e => { f.b = e.target.value; list(); };
     $('#r-g').onchange = e => { f.g = e.target.value; list(); };
+    $('#r-miss').onclick = () => { f.miss = !f.miss; tools(); list(); };
     $('#r-min').oninput = e => { f.min = e.target.value; list(); };
     $('#r-max').oninput = e => { f.max = e.target.value; list(); };
     $('#r-list').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.acc) { accOpen = !accOpen; return list(); } profile(b.dataset.id); };
@@ -100,8 +101,10 @@ export function initRecords({ store, getV, esc, toast, sheet, closeSheet }) {
       ? `<div class="three"><button class="btn" data-a="add">+ Add</button><button class="btn" data-a="imp">Import</button><button class="btn" data-a="exp">Export</button></div><button class="btn ghost" data-a="arch">${f.arch ? 'Hide' : 'Show'} archived</button>`
       : `<button class="btn ghost" data-a="unlock">Unlock editing (Admin PIN)</button>`;
     const el = $('#r-tools'); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
-    const act = getV().teens.filter(t => t.status !== 'archived'), cnt = id => act.filter(t => t.homeBranchId === id).length, none = act.filter(t => !t.homeBranchId).length;
-    const bs = `<option value="">All campuses (${act.length})</option>` + getV().branches.map(b => `<option value="${esc(b.id)}">${esc(b.name)} (${cnt(b.id)})</option>`).join('') + (none ? `<option value="__none">No ${HOME.toLowerCase()} (${none})</option>` : '');
+    const act = getV().teens.filter(t => t.status !== 'archived'), mi = act.filter(t => needInfo(t).length > 0).length, pool = f.miss ? act.filter(t => needInfo(t).length > 0) : act; // counts follow the Missing-info filter
+    const mb = $('#r-miss'); mb.textContent = (f.miss ? '✓ ' : 'ⓘ ') + 'Missing info (' + mi + ')'; mb.classList.toggle('on', f.miss);
+    const cnt = id => pool.filter(t => t.homeBranchId === id).length, none = pool.filter(t => !t.homeBranchId).length;
+    const bs = `<option value="">All campuses (${pool.length})</option>` + getV().branches.map(b => `<option value="${esc(b.id)}">${esc(b.name)} (${cnt(b.id)})</option>`).join('') + (none ? `<option value="__none">No ${HOME.toLowerCase()} (${none})</option>` : '');
     const sel = $('#r-b'); if (sel.dataset.h !== bs) { sel.innerHTML = bs; sel.dataset.h = bs; } sel.value = f.b;
   }
   function list() {
@@ -138,11 +141,12 @@ export function initRecords({ store, getV, esc, toast, sheet, closeSheet }) {
     const row = (k, v) => v ? `<div class="stat"><span class="muted">${k}</span><b>${esc(v)}</b></div>` : '';
     sheet(`<div class="left"><h2>${esc(t.fullName)}${t.status === 'archived' ? ' (archived)' : ''}</h2>
       ${row('Gender', t.gender)}${row('Age', isNaN(age) ? '' : age)}${row('Date of birth', t.dob)}${row('Phone', t.phone)}${row('Guardian', t.guardianName)}
-      ${row('Guardian phone', t.guardianPhone)}${admin ? row('Medical notes', t.medicalNotes) : (t.hasMedical ? row('Medical note', 'On file. Ask a leader.') : '')}${row(HOME, bName(t.homeBranchId))}${row('Added', t.dateAdded)}${row('First-time visitor at sign-up', t.firstTimer === 'yes' ? 'Yes' : t.firstTimer === 'no' ? 'No' : '')}
+      ${row('Guardian phone', t.guardianPhone)}${admin ? row('Medical notes', t.medicalNotes) : (t.hasMedical ? row('Medical note', 'On file. Ask a leader.') : '')}${row(HOME, bName(t.homeBranchId))}${row('Added', t.dateAdded)}${row('First-time visitor at sign-up', t.firstTimer === 'yes' ? 'Yes' : t.firstTimer === 'no' ? 'No' : '')}${t.selfEntered ? row('Self-entered, not yet verified', t.selfEntered.split(',').map(k => ({ dob: 'date of birth', guardianName: 'guardian name', guardianPhone: 'guardian phone' }[k] || k)).join(', ')) : ''}${needInfo(t).length ? row('Info needed', needInfo(t).join(', ')) : ''}
       <h3>Attendance</h3><div id="p-att" class="muted">Loading…</div>
       ${admin ? `<button class="btn" id="p-edit">Edit</button><button class="btn" id="p-arch">${t.status === 'archived' ? 'Restore' : 'Archive'}</button>` : ''}
-      <button class="btn primary" id="p-x">Close</button></div>`);
+      ${admin && t.selfEntered ? '<button class="btn" id="p-ver">Mark self-entered info as verified</button>' : ''}<button class="btn primary" id="p-x">Close</button></div>`);
     $('#p-x').onclick = closeSheet;
+    const pv = $('#p-ver'); if (pv) pv.onclick = () => save({ id: t.id, selfEntered: '' });
     if (admin) {
       $('#p-edit').onclick = () => form(t);
       $('#p-arch').onclick = () => { if (confirm(t.status === 'archived' ? 'Restore this teen?' : 'Archive this teen? History is kept.')) save({ id: t.id, status: t.status === 'archived' ? 'active' : 'archived' }); };
